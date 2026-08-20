@@ -83,6 +83,29 @@
   </div>
 
   <div class="card">
+    <h2>Filtri</h2>
+    <div class="riga-doppia">
+      <div>
+        <label for="filtro-categoria">Categoria</label>
+        <select id="filtro-categoria">
+          <option value="">Tutte le categorie</option>
+        </select>
+      </div>
+    </div>
+    <div class="riga-doppia">
+      <div>
+        <label for="filtro-data-da">Dal</label>
+        <input type="date" id="filtro-data-da">
+      </div>
+      <div>
+        <label for="filtro-data-a">Al</label>
+        <input type="date" id="filtro-data-a">
+      </div>
+    </div>
+    <button type="button" class="secondary" id="btn-azzera-filtri">Azzera filtri</button>
+  </div>
+
+  <div class="card">
     <h2>Spese registrate</h2>
     <div id="lista-spese"></div>
     <div id="lista-empty" style="display:none;">Nessuna spesa ancora registrata.</div>
@@ -104,10 +127,15 @@
   async function caricaCategorie() {
     const { data: categorie } = await sb.from('categorie_spesa').select('id, nome').order('nome');
     const sel = document.getElementById('categoria_id');
+    const selFiltro = document.getElementById('filtro-categoria');
     (categorie || []).forEach(c => {
       const opt = document.createElement('option');
       opt.value = c.id; opt.textContent = c.nome;
       sel.appendChild(opt);
+
+      const optFiltro = document.createElement('option');
+      optFiltro.value = c.id; optFiltro.textContent = c.nome;
+      selFiltro.appendChild(optFiltro);
     });
   }
 
@@ -156,11 +184,33 @@
     btnAnnulla.style.display = "none";
   }
 
+  const filtroCategoria = document.getElementById('filtro-categoria');
+  const filtroDataDa = document.getElementById('filtro-data-da');
+  const filtroDataA = document.getElementById('filtro-data-a');
+  const btnAzzeraFiltri = document.getElementById('btn-azzera-filtri');
+
+  [filtroCategoria, filtroDataDa, filtroDataA].forEach(el => {
+    el.addEventListener('change', () => caricaSpese());
+  });
+
+  btnAzzeraFiltri.addEventListener('click', () => {
+    filtroCategoria.value = "";
+    filtroDataDa.value = "";
+    filtroDataA.value = "";
+    caricaSpese();
+  });
+
   async function caricaSpese() {
-    const { data: spese, error } = await sb
+    let query = sb
       .from('spese')
       .select('*, categorie_spesa(nome)')
       .order('data', { ascending: false });
+
+    if (filtroCategoria.value) query = query.eq('categoria_id', filtroCategoria.value);
+    if (filtroDataDa.value) query = query.gte('data', filtroDataDa.value);
+    if (filtroDataA.value) query = query.lte('data', filtroDataA.value);
+
+    const { data: spese, error } = await query;
 
     const lista = document.getElementById('lista-spese');
     const vuoto = document.getElementById('lista-empty');

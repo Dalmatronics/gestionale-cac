@@ -541,7 +541,11 @@
     caricaOrdini();
   });
 
-  btnAnnulla.addEventListener('click', uscidaModifica);
+  btnAnnulla.addEventListener('click', () => {
+    msg.textContent = "";
+    msg.className = "msg";
+    uscidaModifica();
+  });
 
   function uscidaModifica() {
     idInModifica = null;
@@ -756,6 +760,8 @@
   });
 
   function entraInModifica(o) {
+    msg.textContent = "";
+    msg.className = "msg";
     idInModifica = o.id;
     const clienteOrdine = clientiCache.find(c => c.id == o.cliente_id);
     if (clienteOrdine) {

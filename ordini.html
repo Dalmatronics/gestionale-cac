@@ -170,11 +170,6 @@
       <label for="modalita_pagamento">Modalità di pagamento</label>
       <select id="modalita_pagamento">
         <option value="">—</option>
-        <option value="contanti">Contanti</option>
-        <option value="carta">Carta</option>
-        <option value="satispay">Satispay</option>
-        <option value="bonifico">Bonifico</option>
-        <option value="altro">Altro</option>
       </select>
 
       <label for="modalita_consegna">Modalità di consegna</label>
@@ -198,9 +193,11 @@
 
     <div class="filtri-ordini">
       <div class="riga-doppia">
-        <div>
+        <div class="autocomplete-wrap">
           <label for="filtro_cliente">Cliente</label>
           <input type="text" id="filtro_cliente" placeholder="Cerca per nome…" autocomplete="off">
+          <input type="hidden" id="filtro_cliente_id">
+          <div id="filtro_cliente_dropdown" class="autocomplete-dropdown" style="display:none;"></div>
         </div>
         <div>
           <label for="filtro_pagamento">Pagamento</label>
@@ -222,7 +219,24 @@
           <input type="date" id="filtro_data_a">
         </div>
       </div>
+      <div class="riga-doppia">
+        <div>
+          <label for="filtro_stato">Stato ordine</label>
+          <select id="filtro_stato">
+            <option value="">Tutti</option>
+            <option value="in_corso">In corso</option>
+            <option value="completato">Completato</option>
+            <option value="annullato">Annullato</option>
+          </select>
+        </div>
+        <div></div>
+      </div>
       <button type="button" class="secondary" id="btn-reset-filtri">Reset filtri</button>
+    </div>
+
+    <div class="totale-riga" id="totale-filtrato" style="display:none; border-top:none; padding-top:0;">
+      <span>Totale ordini filtrati</span>
+      <span id="totale-filtrato-valore">€ 0,00</span>
     </div>
 
     <div id="lista-ordini"></div>
@@ -247,6 +261,7 @@
   let clientiCache = [];
   let prodottiCache = [];
   let modalitaConsegnaCache = [];
+  let modalitaPagamentoCache = [];
   let ordiniCache = [];
   let ordineInDettaglio = null;
   let righeCorrenti = []; // { prodotto_id, quantita, prezzo_applicato }
@@ -254,7 +269,6 @@
   const LABEL_CANALE = { social: "Social", market: "Market", telefono: "Telefono", email: "Email" };
   const LABEL_STATO_PAGAMENTO = { pagato: "Pagato", non_pagato: "Non pagato", parziale: "Parziale" };
   const LABEL_STATO = { in_corso: "In corso", completato: "Completato", annullato: "Annullato" };
-  const LABEL_MODALITA_PAGAMENTO = { contanti: "Contanti", carta: "Carta", satispay: "Satispay", bonifico: "Bonifico", altro: "Altro" };
 
   sb.auth.getSession().then(async ({ data: { session } }) => {
     if (!session) { window.location.href = "index.html"; return; }
@@ -271,14 +285,16 @@
   });
 
   async function caricaClientiEProdotti() {
-    const [{ data: clienti }, { data: prodotti }, { data: modalitaConsegna }] = await Promise.all([
+    const [{ data: clienti }, { data: prodotti }, { data: modalitaConsegna }, { data: modalitaPagamento }] = await Promise.all([
       sb.from('clienti').select('id, nome_cognome').order('nome_cognome'),
       sb.from('prodotti').select('id, nome, prezzo, attivo').order('nome'),
       sb.from('modalita_consegna').select('id, nome').order('nome'),
+      sb.from('modalita_pagamento').select('id, nome').order('nome'),
     ]);
     clientiCache = clienti || [];
     prodottiCache = prodotti || [];
     modalitaConsegnaCache = modalitaConsegna || [];
+    modalitaPagamentoCache = modalitaPagamento || [];
 
     const selectConsegna = document.getElementById('modalita_consegna');
     modalitaConsegnaCache.forEach(m => {
@@ -286,6 +302,14 @@
       opt.value = m.id;
       opt.textContent = m.nome;
       selectConsegna.appendChild(opt);
+    });
+
+    const selectPagamento = document.getElementById('modalita_pagamento');
+    modalitaPagamentoCache.forEach(m => {
+      const opt = document.createElement('option');
+      opt.value = m.id;
+      opt.textContent = m.nome;
+      selectPagamento.appendChild(opt);
     });
   }
 
@@ -474,7 +498,7 @@
       stato: document.getElementById('stato').value,
       stato_pagamento: document.getElementById('stato_pagamento').value,
       importo_pagato: parseFloat(document.getElementById('importo_pagato').value) || 0,
-      modalita_pagamento: document.getElementById('modalita_pagamento').value || null,
+      modalita_pagamento_id: document.getElementById('modalita_pagamento').value || null,
       modalita_consegna_id: document.getElementById('modalita_consegna').value || null,
       note: document.getElementById('note').value.trim() || null,
     };
@@ -535,8 +559,9 @@
   async function caricaOrdini() {
     const { data: ordini, error } = await sb
       .from('ordini')
-      .select('*, clienti(nome_cognome), righe_ordine(*, prodotti(nome)), modalita_consegna(nome)')
-      .order('data', { ascending: false });
+      .select('*, clienti(nome_cognome), righe_ordine(*, prodotti(nome)), modalita_consegna(nome), modalita_pagamento(nome)')
+      .order('data', { ascending: false })
+      .order('id', { ascending: false });
 
     ordiniCache = (!error && ordini) ? ordini : [];
     renderOrdiniFiltrati();
@@ -546,20 +571,76 @@
     return (o.righe_ordine || []).reduce((acc, r) => acc + (r.quantita * r.prezzo_applicato), 0);
   }
 
+  // --- Autocomplete cliente nel filtro ---
+
+  const filtroClienteSearch = document.getElementById('filtro_cliente');
+  const filtroClienteId = document.getElementById('filtro_cliente_id');
+  const filtroClienteDropdown = document.getElementById('filtro_cliente_dropdown');
+
+  function selezionaClienteFiltro(id, nome) {
+    filtroClienteId.value = id;
+    filtroClienteSearch.value = nome;
+    filtroClienteDropdown.style.display = 'none';
+    renderOrdiniFiltrati();
+  }
+
+  function renderFiltroClienteDropdown(filtro) {
+    const testo = filtro.trim().toLowerCase();
+    const risultati = testo
+      ? clientiCache.filter(c => (c.nome_cognome || '').toLowerCase().includes(testo))
+      : clientiCache;
+
+    filtroClienteDropdown.innerHTML = risultati.length === 0
+      ? `<div class="autocomplete-item nessuno">Nessun cliente trovato</div>`
+      : risultati.map(c => `<div class="autocomplete-item" data-id="${c.id}">${c.nome_cognome}</div>`).join('');
+
+    filtroClienteDropdown.style.display = 'block';
+
+    filtroClienteDropdown.querySelectorAll('.autocomplete-item[data-id]').forEach(el => {
+      el.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        const cliente = clientiCache.find(c => c.id == el.dataset.id);
+        selezionaClienteFiltro(cliente.id, cliente.nome_cognome);
+      });
+    });
+  }
+
+  filtroClienteSearch.addEventListener('input', (e) => {
+    filtroClienteId.value = '';
+    renderFiltroClienteDropdown(e.target.value);
+  });
+  filtroClienteSearch.addEventListener('focus', (e) => renderFiltroClienteDropdown(e.target.value));
+  filtroClienteSearch.addEventListener('blur', () => { filtroClienteDropdown.style.display = 'none'; });
+
+  function filtriAttivi() {
+    return !!(
+      filtroClienteSearch.value.trim() ||
+      document.getElementById('filtro_pagamento').value ||
+      document.getElementById('filtro_data_da').value ||
+      document.getElementById('filtro_data_a').value ||
+      document.getElementById('filtro_stato').value
+    );
+  }
+
   function ordiniFiltrati() {
-    const cliente = document.getElementById('filtro_cliente').value.trim().toLowerCase();
+    const clienteId = filtroClienteId.value;
+    const cliente = filtroClienteSearch.value.trim().toLowerCase();
     const pagamento = document.getElementById('filtro_pagamento').value;
     const dataDa = document.getElementById('filtro_data_da').value;
     const dataA = document.getElementById('filtro_data_a').value;
+    const stato = document.getElementById('filtro_stato').value;
 
     return ordiniCache.filter(o => {
-      if (cliente) {
+      if (clienteId) {
+        if (o.cliente_id != clienteId) return false;
+      } else if (cliente) {
         const nomeCliente = (o.clienti ? o.clienti.nome_cognome : LABEL_CANALE[o.canale] || o.canale || '').toLowerCase();
         if (!nomeCliente.includes(cliente)) return false;
       }
       if (pagamento && o.stato_pagamento !== pagamento) return false;
       if (dataDa && o.data < dataDa) return false;
       if (dataA && o.data > dataA) return false;
+      if (stato && o.stato !== stato) return false;
       return true;
     });
   }
@@ -570,6 +651,15 @@
     lista.innerHTML = "";
 
     const ordini = ordiniFiltrati();
+
+    const totaleFiltrato = document.getElementById('totale-filtrato');
+    if (filtriAttivi()) {
+      const somma = ordini.reduce((acc, o) => acc + ordineTotale(o), 0);
+      document.getElementById('totale-filtrato-valore').textContent = "€ " + somma.toFixed(2);
+      totaleFiltrato.style.display = "flex";
+    } else {
+      totaleFiltrato.style.display = "none";
+    }
 
     if (ordini.length === 0) {
       vuoto.style.display = "block";
@@ -600,17 +690,20 @@
   }
 
   ['input', 'change'].forEach(evt => {
-    document.getElementById('filtro_cliente').addEventListener(evt, renderOrdiniFiltrati);
+    filtroClienteSearch.addEventListener(evt, renderOrdiniFiltrati);
     document.getElementById('filtro_pagamento').addEventListener(evt, renderOrdiniFiltrati);
     document.getElementById('filtro_data_da').addEventListener(evt, renderOrdiniFiltrati);
     document.getElementById('filtro_data_a').addEventListener(evt, renderOrdiniFiltrati);
+    document.getElementById('filtro_stato').addEventListener(evt, renderOrdiniFiltrati);
   });
 
   document.getElementById('btn-reset-filtri').addEventListener('click', () => {
-    document.getElementById('filtro_cliente').value = '';
+    filtroClienteSearch.value = '';
+    filtroClienteId.value = '';
     document.getElementById('filtro_pagamento').value = '';
     document.getElementById('filtro_data_da').value = '';
     document.getElementById('filtro_data_a').value = '';
+    document.getElementById('filtro_stato').value = '';
     renderOrdiniFiltrati();
   });
 
@@ -636,7 +729,7 @@
       <div class="dettaglio-riga"><span class="etichetta">Stato ordine</span><span>${LABEL_STATO[o.stato] || o.stato}</span></div>
       <div class="dettaglio-riga"><span class="etichetta">Pagamento</span><span class="badge ${o.stato_pagamento}">${LABEL_STATO_PAGAMENTO[o.stato_pagamento] || o.stato_pagamento}</span></div>
       <div class="dettaglio-riga"><span class="etichetta">Importo incassato</span><span>€ ${Number(o.importo_pagato).toFixed(2)}</span></div>
-      <div class="dettaglio-riga"><span class="etichetta">Modalità di pagamento</span><span>${LABEL_MODALITA_PAGAMENTO[o.modalita_pagamento] || '—'}</span></div>
+      <div class="dettaglio-riga"><span class="etichetta">Modalità di pagamento</span><span>${o.modalita_pagamento ? o.modalita_pagamento.nome : '—'}</span></div>
       <div class="dettaglio-riga"><span class="etichetta">Modalità di consegna</span><span>${o.modalita_consegna ? o.modalita_consegna.nome : '—'}</span></div>
       <h3 class="sezione-dettaglio">Prodotti</h3>
       ${righeHtml || '<div class="dettaglio-prodotto-riga">Nessun prodotto</div>'}
@@ -675,7 +768,7 @@
     document.getElementById('data').value = o.data;
     document.getElementById('stato').value = o.stato;
     document.getElementById('stato_pagamento').value = o.stato_pagamento;
-    document.getElementById('modalita_pagamento').value = o.modalita_pagamento || '';
+    document.getElementById('modalita_pagamento').value = o.modalita_pagamento_id || '';
     document.getElementById('modalita_consegna').value = o.modalita_consegna_id || '';
     document.getElementById('note').value = o.note || '';
 

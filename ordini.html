@@ -182,7 +182,7 @@
 
       <div class="row-buttons">
         <button type="submit" id="btn-salva">Salva ordine</button>
-        <button type="button" class="secondary" id="btn-annulla" style="display:none;">Annulla modifica</button>
+        <button type="button" class="secondary" id="btn-annulla">Annulla</button>
       </div>
       <div class="msg" id="form-msg"></div>
     </form>
@@ -547,6 +547,15 @@
     uscidaModifica();
   });
 
+  ['input', 'change', 'click'].forEach(evt => {
+    form.addEventListener(evt, () => {
+      if (msg.textContent) {
+        msg.textContent = "";
+        msg.className = "msg";
+      }
+    });
+  });
+
   function uscidaModifica() {
     idInModifica = null;
     form.reset();
@@ -555,7 +564,7 @@
     aggiungiRiga();
     document.getElementById('card-titolo').textContent = "Nuovo ordine";
     document.getElementById('btn-salva').textContent = "Salva ordine";
-    btnAnnulla.style.display = "none";
+    btnAnnulla.textContent = "Annulla";
   }
 
   // --- Elenco ordini ---
@@ -788,7 +797,7 @@
 
     document.getElementById('card-titolo').textContent = "Modifica ordine";
     document.getElementById('btn-salva').textContent = "Salva modifiche";
-    btnAnnulla.style.display = "inline-block";
+    btnAnnulla.textContent = "Annulla modifica";
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 </script>

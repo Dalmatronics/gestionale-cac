@@ -56,6 +56,18 @@
   .riga-doppia { display: flex; gap: 12px; }
   .riga-doppia > div { flex: 1; }
 
+  .autocomplete-wrap { position: relative; }
+  .autocomplete-dropdown {
+    position: absolute; top: 100%; left: 0; right: 0; z-index: 20;
+    margin-top: -10px;
+    background: var(--card); border: 1px solid var(--border); border-radius: 8px;
+    max-height: 220px; overflow-y: auto;
+    box-shadow: 0 6px 20px rgba(0,0,0,0.08);
+  }
+  .autocomplete-item { padding: 10px 13px; font-size: 14px; cursor: pointer; }
+  .autocomplete-item:hover { background: color-mix(in srgb, var(--accent) 10%, var(--card) 90%); }
+  .autocomplete-item.nessuno { color: var(--text-muted); font-style: italic; cursor: default; }
+
   .checkbox-riga {
     display: flex;
     align-items: center;
@@ -150,6 +162,13 @@
 
   <div class="card">
     <h2>Listino</h2>
+
+    <div class="autocomplete-wrap">
+      <label for="filtro_prodotto">Cerca prodotto</label>
+      <input type="text" id="filtro_prodotto" placeholder="Cerca prodotto per nome…" autocomplete="off">
+      <div id="filtro_prodotto_dropdown" class="autocomplete-dropdown" style="display:none;"></div>
+    </div>
+
     <div id="lista-prodotti"></div>
     <div id="lista-empty" style="display:none;">Nessun prodotto ancora inserito.</div>
   </div>
@@ -214,18 +233,72 @@
     btnAnnulla.style.display = "none";
   }
 
+  let prodottiCache = [];
+
   async function caricaProdotti() {
     const { data: prodotti, error } = await sb
       .from('prodotti')
       .select('*')
       .order('nome', { ascending: true });
 
+    prodottiCache = (!error && prodotti) ? prodotti : [];
+    renderProdottiFiltrati();
+  }
+
+  // --- Ricerca prodotto nel listino ---
+
+  const filtroProdottoSearch = document.getElementById('filtro_prodotto');
+  const filtroProdottoDropdown = document.getElementById('filtro_prodotto_dropdown');
+
+  function selezionaProdottoFiltro(nome) {
+    filtroProdottoSearch.value = nome;
+    filtroProdottoDropdown.style.display = 'none';
+    renderProdottiFiltrati();
+  }
+
+  function renderFiltroProdottoDropdown(filtro) {
+    const testo = filtro.trim().toLowerCase();
+    const risultati = testo
+      ? prodottiCache.filter(p => (p.nome || '').toLowerCase().includes(testo))
+      : prodottiCache;
+
+    filtroProdottoDropdown.innerHTML = risultati.length === 0
+      ? `<div class="autocomplete-item nessuno">Nessun prodotto trovato</div>`
+      : risultati.map(p => `<div class="autocomplete-item" data-nome="${p.nome}">${p.nome}</div>`).join('');
+
+    filtroProdottoDropdown.style.display = 'block';
+
+    filtroProdottoDropdown.querySelectorAll('.autocomplete-item[data-nome]').forEach(el => {
+      el.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        selezionaProdottoFiltro(el.dataset.nome);
+      });
+    });
+  }
+
+  filtroProdottoSearch.addEventListener('input', (e) => {
+    renderFiltroProdottoDropdown(e.target.value);
+    renderProdottiFiltrati();
+  });
+  filtroProdottoSearch.addEventListener('focus', (e) => renderFiltroProdottoDropdown(e.target.value));
+  filtroProdottoSearch.addEventListener('blur', () => { filtroProdottoDropdown.style.display = 'none'; });
+
+  function prodottiFiltrati() {
+    const testo = filtroProdottoSearch.value.trim().toLowerCase();
+    if (!testo) return prodottiCache;
+    return prodottiCache.filter(p => (p.nome || '').toLowerCase().includes(testo));
+  }
+
+  function renderProdottiFiltrati() {
     const lista = document.getElementById('lista-prodotti');
     const vuoto = document.getElementById('lista-empty');
     lista.innerHTML = "";
 
-    if (error || !prodotti || prodotti.length === 0) {
+    const prodotti = prodottiFiltrati();
+
+    if (prodotti.length === 0) {
       vuoto.style.display = "block";
+      vuoto.textContent = prodottiCache.length === 0 ? "Nessun prodotto ancora inserito." : "Nessun prodotto corrisponde alla ricerca.";
       return;
     }
     vuoto.style.display = "none";

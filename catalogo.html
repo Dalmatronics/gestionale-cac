@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Catalogo — Gestionale</title>
+<link rel="icon" href="logo.png">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="supabase-client.js"></script>
+<script src="html.js"></script>
+<script src="menu.js"></script>
+<link rel="stylesheet" href="tema.css">
+<link rel="stylesheet" href="vendor/cac/font.css">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); font-family: -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--text); }
+  header { position: fixed; top:0; left:0; right:0; z-index: 900; background: var(--accent-dark); color: white; padding: 16px 20px; }
+  header h1 { font-size: 18px; margin: 0; }
+  main { max-width: 960px; margin: 0 auto; padding: 76px 16px 60px; }
+  .card { background: var(--card); border-radius: 12px; padding: 24px; box-shadow: 0 2px 10px rgba(0,0,0,0.05); margin-bottom: 24px; }
+  .card h2 { font-size: 16px; margin: 0 0 6px; }
+  .card .spiega { color: var(--text-muted); font-size: 14px; margin: 0 0 16px; }
+  h3 { font-size: 14px; margin: 18px 0 8px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-muted); }
+  label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 5px; }
+  input, select { padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; font-size: 15px; font-family: inherit; background: white; }
+  input:focus, select:focus { outline: none; border-color: var(--accent); }
+  button { padding: 10px 16px; background: var(--accent); color: white; border: none; border-radius: 8px; font-size: 15px; font-weight: 600; cursor: pointer; }
+  button:hover { background: var(--accent-dark); }
+  button.secondary { background: transparent; color: var(--text-muted); border: 1px solid var(--border); }
+  table { width: 100%; border-collapse: collapse; font-size: 15px; }
+  th { text-align: left; font-size: 12px; color: var(--text-muted); font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+  td { padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  td input[type="text"] { width: 100%; }
+  td input.euro { width: 90px; text-align: right; }
+  .codice { font-family: ui-monospace, Consolas, monospace; font-size: 13px; color: var(--text-muted); }
+  .campione { display: inline-block; width: 24px; height: 24px; border-radius: 50%; border: 1px solid var(--border); background-size: cover; vertical-align: middle; }
+  .esito { font-size: 13px; min-height: 18px; }
+  .esito.ok { color: var(--accent-dark); }
+  .esito.errore { color: var(--error); }
+  .griglia { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px 14px; }
+  .griglia label { font-weight: 400; display: flex; gap: 8px; align-items: center; }
+  .nuovo { border: 1px dashed var(--border); border-radius: 10px; padding: 14px; margin-top: 10px; display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); align-items: end; }
+  .nuovo[hidden] { display: none; }
+  .barra { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
+</style>
+</head>
+<body style="visibility:hidden;">
+<header><h1>Catalogo e-commerce</h1></header>
+<main>
+  <div class="card">
+    <h2>Materiali</h2>
+    <p class="spiega">Le modifiche si salvano appena si esce dal campo. Un materiale esaurito sparisce dallo shop ma resta negli ordini già fatti. Un materiale nuovo non è associato a nessun modello: si abilita nella sezione Compatibilità.</p>
+    <div id="materiali"></div>
+  </div>
+
+  <div class="card">
+    <h2>Modelli</h2>
+    <p class="spiega">Per mettere in vendita un modello servono un prezzo, una scena per l'anteprima e il prodotto del gestionale a cui collegare gli ordini.</p>
+    <div id="modelli"></div>
+  </div>
+
+  <div class="card">
+    <h2>Compatibilità</h2>
+    <p class="spiega">Quali materiali si possono scegliere per ogni opzione di un modello.</p>
+    <div class="barra"><label for="modello-compat" style="margin:0">Modello</label><select id="modello-compat"></select></div>
+    <div id="compatibilita"></div>
+  </div>
+  <p class="esito" id="esito-globale" aria-live="polite"></p>
+</main>
+
+<script type="module">
+  // Gestione del catalogo dell'e-commerce (progetto ecommerce: ARCHITECTURE.md, 4).
+  // Solo amministratori: le policy del database lo impongono comunque.
+
+  const CATEGORIE = { tessuto: 'Tessuto', accessorio: 'Accessorio', filo: 'Filo', carattere: 'Carattere' };
+  const MESSAGGI_VINCOLI = {
+    modelli_attivo_completo: 'Per mettere in vendita servono prezzo maggiore di zero, scena e prodotto collegato.',
+    materiali_attributi: 'Mancano dati obbligatori per questa categoria di materiale.',
+    materiali_pkey: 'Esiste già un materiale con questo codice.',
+    modelli_prodotto_id_key: 'Questo prodotto è già collegato a un altro modello.',
+  };
+  let dati = {};
+
+  const euro = cent => (cent / 100).toFixed(2).replace('.', ',');
+  const cent = testo => Math.round(parseFloat(String(testo).replace(',', '.')) * 100);
+  const messaggioErrore = err => {
+    const vincolo = Object.keys(MESSAGGI_VINCOLI).find(k => err.message.includes(k));
+    return vincolo ? MESSAGGI_VINCOLI[vincolo] : err.message;
+  };
+  function esito(el, err, testoOk = 'Salvato.') {
+    el.className = 'esito ' + (err ? 'errore' : 'ok');
+    el.textContent = err ? messaggioErrore(err) : testoOk;
+  }
+  const urlCatalogo = p => `${SUPABASE_URL}/storage/v1/object/public/catalogo/${p}`;
+
+  async function carica() {
+    const tabelle = ['famiglie', 'materiali', 'modelli', 'modello_opzioni', 'modello_opzione_campi', 'modello_materiali', 'prodotti', 'scene'];
+    const risposte = await Promise.all(tabelle.map(t =>
+      t === 'scene' ? sb.from(t).select('modello_codice, versione') : sb.from(t).select('*')));
+    const errore = risposte.find(r => r.error);
+    if (errore) { esito(document.getElementById('esito-globale'), errore.error); return; }
+    tabelle.forEach((t, i) => { dati[t] = risposte[i].data; });
+    dati.famiglie.sort((a, b) => a.ordinamento - b.ordinamento);
+    mostraMateriali();
+    mostraModelli();
+    mostraCompatibilita();
+  }
+
+  // ---------- materiali ----------
+  function campione(m) {
+    if (m.categoria === 'tessuto' && m.aspetto === 'fantasia') return `<span class="campione" style="background-image:url('${esc(urlCatalogo(m.immagine_path))}')"></span>`;
+    if (m.categoria === 'carattere') { const i = m.font_web.indexOf("'"); return `<span style="font:${esc(m.font_web.slice(0, i))}20px ${esc(m.font_web.slice(i))}">Aa</span>`; }
+    if (m.resa === 'metallo') return '<span class="campione" style="background:linear-gradient(135deg,#eee,#999)"></span>';
+    return m.colore_hex ? `<span class="campione" style="background:${esc(m.colore_hex)}"></span>` : '';
+  }
+
+  function mostraMateriali() {
+    const box = document.getElementById('materiali');
+    box.replaceChildren();
+    for (const f of dati.famiglie) {
+      const titolo = document.createElement('h3');
+      titolo.textContent = `${f.nome} (${CATEGORIE[f.categoria]})`;
+      const tabella = document.createElement('table');
+      tabella.innerHTML = '<thead><tr><th></th><th>Codice</th><th>Nome</th><th>Disponibile</th><th>Sovrapprezzo €</th><th></th></tr></thead><tbody></tbody>';
+      const corpo = tabella.querySelector('tbody');
+      dati.materiali.filter(m => m.famiglia === f.codice).sort((a, b) => a.ordinamento - b.ordinamento).forEach(m => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td>${campione(m)}</td><td class="codice">${esc(m.codice)}</td>
+          <td><input type="text" class="nome" value="${esc(m.nome)}" aria-label="Nome di ${esc(m.codice)}"></td>
+          <td><input type="checkbox" class="disp" ${m.disponibile ? 'checked' : ''} aria-label="${esc(m.nome)} disponibile"></td>
+          <td><input type="text" inputmode="decimal" class="euro" value="${euro(m.sovrapprezzo_cent)}" aria-label="Sovrapprezzo di ${esc(m.nome)}"></td>
+          <td class="esito"></td>`;
+        const salva = async campi => {
+          const { error } = await sb.from('materiali').update(campi).eq('codice', m.codice);
+          esito(tr.querySelector('.esito'), error);
+          if (!error) Object.assign(m, campi);
+        };
+        tr.querySelector('.nome').addEventListener('change', e => e.target.value.trim() && salva({ nome: e.target.value.trim() }));
+        tr.querySelector('.disp').addEventListener('change', e => salva({ disponibile: e.target.checked }));
+        tr.querySelector('.euro').addEventListener('change', e => {
+          const c = cent(e.target.value);
+          if (Number.isFinite(c) && c >= 0) salva({ sovrapprezzo_cent: c });
+          else esito(tr.querySelector('.esito'), { message: 'Importo non valido.' });
+        });
+        corpo.append(tr);
+      });
+      box.append(titolo, tabella, formNuovoMateriale(f));
+    }
+  }
+
+  function formNuovoMateriale(f) {
+    const wrap = document.createElement('div');
+    const apri = document.createElement('button');
+    apri.type = 'button'; apri.className = 'secondary'; apri.style.marginTop = '8px';
+    apri.textContent = `+ Nuovo materiale: ${f.nome.toLowerCase()}`;
+    const form = document.createElement('form');
+    form.className = 'nuovo'; form.hidden = true;
+    const esistenti = dati.materiali.filter(m => m.famiglia === f.codice);
+    const prefisso = esistenti.length ? esistenti[0].codice.slice(0, 3) : f.codice.slice(0, 2).toUpperCase() + '-';
+    const campo = (nome, etichetta, html) => `<div><label for="n-${f.codice}-${nome}">${etichetta}</label>${html.replace('ID', `n-${f.codice}-${nome}`)}</div>`;
+    let html = campo('nome', 'Nome', '<input type="text" id="ID" name="nome" required>')
+      + campo('codice', `Codice (es. ${esc(prefisso)}NOME, non cambierà mai)`, `<input type="text" id="ID" name="codice" required pattern="[A-Z]{2}-[A-Z0-9\\-]+" value="${esc(prefisso)}">`);
+    if (f.categoria === 'tessuto') {
+      html += campo('aspetto', 'Aspetto', '<select id="ID" name="aspetto"><option value="tinta">Tinta unita</option><option value="fantasia">Fantasia</option></select>')
+        + campo('colore', 'Colore (tinta unita)', '<input type="color" id="ID" name="colore_hex" value="#cccccc">')
+        + campo('immagine', 'Immagine (fantasia)', '<input type="file" id="ID" name="immagine" accept="image/jpeg">')
+        + campo('rip-l', 'Ripetizione larghezza cm', '<input type="text" inputmode="decimal" id="ID" name="ripetizione_l_cm">')
+        + campo('rip-h', 'Ripetizione altezza cm', '<input type="text" inputmode="decimal" id="ID" name="ripetizione_h_cm">');
+    } else if (f.categoria === 'accessorio') {
+      html += campo('resa', 'Resa', '<select id="ID" name="resa"><option value="plastica">Plastica colorata</option><option value="metallo">Metallo</option></select>')
+        + campo('colore', 'Colore (plastica)', '<input type="color" id="ID" name="colore_hex" value="#cccccc">');
+    } else if (f.categoria === 'filo') {
+      html += campo('colore', 'Colore', '<input type="color" id="ID" name="colore_hex" value="#cccccc">');
+    } else {
+      html += campo('font', "Font web (es. 700 'Dancing Script')", '<input type="text" id="ID" name="font_web" required>')
+        + campo('cap', 'Altezza maiuscola / em (es. 0,806)', '<input type="text" inputmode="decimal" id="ID" name="font_cap_em" required>')
+        + campo('macchina', 'Font della macchina da ricamo', '<input type="text" id="ID" name="font_macchina">');
+    }
+    html += '<div><button type="submit">Aggiungi</button> <span class="esito"></span></div>';
+    form.innerHTML = html;
+    apri.addEventListener('click', () => { form.hidden = !form.hidden; });
+
+    form.addEventListener('submit', async e => {
+      e.preventDefault();
+      const v = Object.fromEntries(new FormData(form));
+      const out = form.querySelector('.esito');
+      const numero = t => t ? parseFloat(String(t).replace(',', '.')) : null;
+      const riga = {
+        codice: v.codice.trim().toUpperCase(), nome: v.nome.trim(), famiglia: f.codice, categoria: f.categoria,
+        ordinamento: Math.max(0, ...esistenti.map(m => m.ordinamento)) + 1, disponibile: true,
+      };
+      if (f.categoria === 'tessuto') {
+        riga.aspetto = v.aspetto;
+        if (v.aspetto === 'tinta') riga.colore_hex = v.colore_hex;
+        else {
+          if (!v.immagine || !v.immagine.size) { esito(out, { message: 'Serve l\'immagine della fantasia.' }); return; }
+          riga.immagine_path = `materiali/${f.codice}/${riga.codice.toLowerCase()}.jpg`;
+          riga.ripetizione_l_cm = numero(v.ripetizione_l_cm);
+          riga.ripetizione_h_cm = numero(v.ripetizione_h_cm);
+          const { error } = await sb.storage.from('catalogo').upload(riga.immagine_path, v.immagine, { contentType: 'image/jpeg', upsert: false });
+          if (error) { esito(out, error); return; }
+        }
+      } else if (f.categoria === 'accessorio') {
+        riga.resa = v.resa;
+        if (v.resa === 'plastica') riga.colore_hex = v.colore_hex;
+      } else if (f.categoria === 'filo') {
+        riga.colore_hex = v.colore_hex;
+      } else {
+        riga.font_web = v.font_web.trim(); riga.font_cap_em = numero(v.font_cap_em);
+        riga.font_macchina = v.font_macchina.trim() || null;
+      }
+      const { data, error } = await sb.from('materiali').insert(riga).select().single();
+      if (error) { esito(out, error); return; }
+      dati.materiali.push(data);
+      mostraMateriali();
+      esito(document.getElementById('esito-globale'), null, `Aggiunto ${data.nome}. Abilitalo sui modelli nella sezione Compatibilità.`);
+    });
+    wrap.append(apri, form);
+    return wrap;
+  }
+
+  // ---------- modelli ----------
+  function mostraModelli() {
+    const box = document.getElementById('modelli');
+    box.replaceChildren();
+    for (const m of dati.modelli.sort((a, b) => a.ordinamento - b.ordinamento)) {
+      const sezione = document.createElement('div');
+      const opzioniProdotti = ['<option value="">— nessuno —</option>',
+        ...dati.prodotti.map(p => `<option value="${p.id}" ${p.id === m.prodotto_id ? 'selected' : ''}>${esc(p.nome)}</option>`)].join('');
+      const scena = m.scena_versione ? `versione ${m.scena_versione}` : 'nessuna';
+      sezione.innerHTML = `
+        <h3>${esc(m.nome)} <span class="codice">${esc(m.codice)}</span></h3>
+        <div class="barra">
+          <label style="margin:0">Prodotto <select class="prodotto">${opzioniProdotti}</select></label>
+          <label style="margin:0">Prezzo base € <input type="text" inputmode="decimal" class="euro prezzo" value="${euro(m.prezzo_base_cent)}"></label>
+          <span>Scena: ${esc(scena)}</span>
+          <label style="margin:0;display:flex;gap:6px;align-items:center"><input type="checkbox" class="attivo" ${m.attivo ? 'checked' : ''}> In vendita</label>
+        </div>
+        <table><thead><tr><th>Opzione</th><th>Tipo</th><th>Sovrapprezzo €</th><th></th></tr></thead><tbody></tbody></table>
+        <p class="esito"></p>`;
+      const out = sezione.querySelector('p.esito');
+      const salva = async campi => {
+        const { error } = await sb.from('modelli').update(campi).eq('codice', m.codice);
+        esito(out, error);
+        if (!error) Object.assign(m, campi);
+        return !error;
+      };
+      sezione.querySelector('.prodotto').addEventListener('change', e => salva({ prodotto_id: e.target.value ? Number(e.target.value) : null }));
+      sezione.querySelector('.prezzo').addEventListener('change', e => {
+        const c = cent(e.target.value);
+        if (Number.isFinite(c) && c >= 0) salva({ prezzo_base_cent: c }); else esito(out, { message: 'Importo non valido.' });
+      });
+      sezione.querySelector('.attivo').addEventListener('change', async e => {
+        if (!await salva({ attivo: e.target.checked })) e.target.checked = !e.target.checked;
+      });
+      const corpo = sezione.querySelector('tbody');
+      dati.modello_opzioni.filter(o => o.modello_codice === m.codice).sort((a, b) => a.ordinamento - b.ordinamento).forEach(o => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td>${esc(o.etichetta)}</td><td>${o.tipo === 'testo' ? `testo, max ${o.max_caratteri}` : esc(o.famiglia)}</td>
+          <td><input type="text" inputmode="decimal" class="euro" value="${euro(o.sovrapprezzo_cent)}" aria-label="Sovrapprezzo ${esc(o.etichetta)}"></td><td class="esito"></td>`;
+        tr.querySelector('input').addEventListener('change', async e => {
+          const c = cent(e.target.value);
+          if (!(Number.isFinite(c) && c >= 0)) { esito(tr.querySelector('.esito'), { message: 'Importo non valido.' }); return; }
+          const { error } = await sb.from('modello_opzioni').update({ sovrapprezzo_cent: c }).eq('modello_codice', m.codice).eq('id', o.id);
+          esito(tr.querySelector('.esito'), error);
+          if (!error) o.sovrapprezzo_cent = c;
+        });
+        corpo.append(tr);
+      });
+      box.append(sezione);
+    }
+  }
+
+  // ---------- compatibilità ----------
+  function mostraCompatibilita() {
+    const scelta = document.getElementById('modello-compat');
+    if (!scelta.options.length) {
+      dati.modelli.forEach(m => scelta.append(new Option(m.nome, m.codice)));
+      scelta.addEventListener('change', mostraCompatibilita);
+    }
+    const modello = scelta.value;
+    const box = document.getElementById('compatibilita');
+    box.replaceChildren();
+    const ammessi = new Set(dati.modello_materiali.filter(c => c.modello_codice === modello).map(c => `${c.opzione_id}|${c.materiale_codice}`));
+    const gruppi = [];
+    for (const o of dati.modello_opzioni.filter(x => x.modello_codice === modello).sort((a, b) => a.ordinamento - b.ordinamento)) {
+      if (o.tipo === 'materiale') gruppi.push({ opzione: o.id, titolo: o.etichetta, famiglia: o.famiglia });
+      else dati.modello_opzione_campi.filter(c => c.modello_codice === modello && c.opzione_id === o.id)
+        .forEach(c => gruppi.push({ opzione: o.id, titolo: `${o.etichetta}: ${c.campo}`, famiglia: c.famiglia }));
+    }
+    for (const g of gruppi) {
+      const titolo = document.createElement('h3');
+      titolo.textContent = g.titolo;
+      const griglia = document.createElement('div');
+      griglia.className = 'griglia';
+      dati.materiali.filter(m => m.famiglia === g.famiglia).sort((a, b) => a.ordinamento - b.ordinamento).forEach(m => {
+        const l = document.createElement('label');
+        const box = document.createElement('input');
+        box.type = 'checkbox';
+        box.checked = ammessi.has(`${g.opzione}|${m.codice}`);
+        box.addEventListener('change', async () => {
+          const riga = { modello_codice: modello, opzione_id: g.opzione, materiale_codice: m.codice };
+          const { error } = box.checked
+            ? await sb.from('modello_materiali').insert(riga)
+            : await sb.from('modello_materiali').delete().match(riga);
+          esito(document.getElementById('esito-globale'), error, `${m.nome} ${box.checked ? 'ammesso' : 'non più ammesso'} su ${g.titolo}.`);
+          if (error) { box.checked = !box.checked; return; }
+          if (box.checked) dati.modello_materiali.push(riga);
+          else dati.modello_materiali = dati.modello_materiali.filter(c => !(c.modello_codice === modello && c.opzione_id === g.opzione && c.materiale_codice === m.codice));
+        });
+        l.append(box);
+        l.insertAdjacentHTML('beforeend', `${campione(m)} ${esc(m.nome)}${m.disponibile ? '' : ' <em>(esaurito)</em>'}`);
+        griglia.append(l);
+      });
+      box.append(titolo, griglia);
+    }
+  }
+
+  // ---------- avvio: solo amministratori ----------
+  const { data: { session } } = await sb.auth.getSession();
+  if (!session) { location.href = 'index.html'; }
+  else {
+    const { data: profilo } = await sb.from('profili').select('ruolo').eq('id', session.user.id).single();
+    if (!profilo || profilo.ruolo !== 'admin') { location.href = 'index.html'; }
+    else { document.body.style.visibility = 'visible'; await carica(); }
+  }
+</script>
+</body>
+</html>

@@ -381,7 +381,7 @@
       if (riga.configurazione) {
         div.classList.add('riga-configurata');
         div.innerHTML = `
-          <div class="autocomplete-wrap"><input type="text" value="${prodottoSelezionato ? prodottoSelezionato.nome : 'Prodotto'}" disabled title="Configurato online: non modificabile"></div>
+          <div class="autocomplete-wrap"><input type="text" value="${esc(prodottoSelezionato ? prodottoSelezionato.nome : 'Prodotto')}" disabled title="Configurato online: non modificabile"></div>
           <input type="number" value="${riga.quantita}" disabled>
           <input type="number" value="${riga.prezzo_applicato}" disabled>
           <div class="subtotale">€ ${(riga.quantita * riga.prezzo_applicato).toFixed(2)}</div>
@@ -393,7 +393,7 @@
 
       div.innerHTML = `
         <div class="autocomplete-wrap">
-          <input type="text" class="prodotto-search" data-i="${i}" placeholder="Cerca prodotto…" autocomplete="off" value="${prodottoSelezionato ? prodottoSelezionato.nome : ''}">
+          <input type="text" class="prodotto-search" data-i="${i}" placeholder="Cerca prodotto…" autocomplete="off" value="${esc(prodottoSelezionato ? prodottoSelezionato.nome : '')}">
           <input type="hidden" class="prodotto-id" data-i="${i}" value="${riga.prodotto_id}">
           <div class="prodotto-dropdown autocomplete-dropdown" data-i="${i}" style="display:none;"></div>
         </div>
@@ -452,7 +452,7 @@
 
     dropdown.innerHTML = risultati.length === 0
       ? `<div class="autocomplete-item nessuno">Nessun prodotto trovato</div>`
-      : risultati.map(p => `<div class="autocomplete-item" data-id="${p.id}">${p.nome}${p.attivo ? '' : ' (non attivo)'}</div>`).join('');
+      : risultati.map(p => `<div class="autocomplete-item" data-id="${p.id}">${esc(p.nome)}${p.attivo ? '' : ' (non attivo)'}</div>`).join('');
 
     dropdown.style.display = 'block';
 
@@ -761,7 +761,7 @@
 
     const righeHtml = (o.righe_ordine || []).map(r => `
       <div class="dettaglio-prodotto-riga">
-        <span>${r.prodotti ? r.prodotti.nome : 'Prodotto'} × ${r.quantita}</span>
+        <span>${esc(r.prodotti ? r.prodotti.nome : 'Prodotto')} × ${r.quantita}</span>
         <span>€ ${(r.quantita * r.prezzo_applicato).toFixed(2)}</span>
       </div>
     `).join('');
@@ -772,8 +772,8 @@
       <div class="dettaglio-riga"><span class="etichetta">Stato ordine</span><span>${LABEL_STATO[o.stato] || o.stato}</span></div>
       <div class="dettaglio-riga"><span class="etichetta">Pagamento</span><span class="badge ${o.stato_pagamento}">${LABEL_STATO_PAGAMENTO[o.stato_pagamento] || o.stato_pagamento}</span></div>
       <div class="dettaglio-riga"><span class="etichetta">Importo incassato</span><span>€ ${Number(o.importo_pagato).toFixed(2)}</span></div>
-      <div class="dettaglio-riga"><span class="etichetta">Modalità di pagamento</span><span>${o.modalita_pagamento ? o.modalita_pagamento.nome : '—'}</span></div>
-      <div class="dettaglio-riga"><span class="etichetta">Modalità di consegna</span><span>${o.modalita_consegna ? o.modalita_consegna.nome : '—'}</span></div>
+      <div class="dettaglio-riga"><span class="etichetta">Modalità di pagamento</span><span>${esc(o.modalita_pagamento ? o.modalita_pagamento.nome : '—')}</span></div>
+      <div class="dettaglio-riga"><span class="etichetta">Modalità di consegna</span><span>${esc(o.modalita_consegna ? o.modalita_consegna.nome : '—')}</span></div>
       <h3 class="sezione-dettaglio">Prodotti</h3>
       ${righeHtml || '<div class="dettaglio-prodotto-riga">Nessun prodotto</div>'}
       <div class="totale-riga" style="border-top:1px solid var(--border); margin-top:6px;">

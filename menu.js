@@ -11,7 +11,10 @@ const VOCI_MENU = [
   { nome: "Dashboard", link: "dashboard.html" },
 ];
 
-const VOCE_MENU_ADMIN = { nome: "Manutenzione", link: "manutenzione.html" };
+const VOCI_MENU_ADMIN = [
+  { nome: "Catalogo", link: "catalogo.html" },
+  { nome: "Manutenzione", link: "manutenzione.html" },
+];
 
 async function iniettaMenu() {
   const stile = document.createElement('style');
@@ -92,7 +95,7 @@ async function iniettaMenu() {
   const { data: { user } } = await sb.auth.getUser();
   if (user) {
     const { data: profilo } = await sb.from('profili').select('ruolo').eq('id', user.id).single();
-    if (profilo && profilo.ruolo === 'admin') vociMenu = [...VOCI_MENU, VOCE_MENU_ADMIN];
+    if (profilo && profilo.ruolo === 'admin') vociMenu = [...VOCI_MENU, ...VOCI_MENU_ADMIN];
   }
 
   const voci = vociMenu.map(v => `<a href="${v.link}">${v.nome}</a>`).join('');

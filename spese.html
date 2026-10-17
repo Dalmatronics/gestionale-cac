@@ -7,6 +7,7 @@
 <link rel="icon" href="logo.png">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="supabase-client.js"></script>
+<script src="html.js"></script>
 <script src="menu.js"></script>
 <link rel="stylesheet" href="tema.css">
 <style>
@@ -227,8 +228,8 @@
       div.className = "spesa-row";
       div.innerHTML = `
         <div>
-          <div class="spesa-descrizione">${s.descrizione}</div>
-          <div class="spesa-dettaglio">${new Date(s.data).toLocaleDateString('it-IT')} · ${s.categorie_spesa ? s.categorie_spesa.nome : ''}</div>
+          <div class="spesa-descrizione">${esc(s.descrizione)}</div>
+          <div class="spesa-dettaglio">${new Date(s.data).toLocaleDateString('it-IT')} · ${esc(s.categorie_spesa ? s.categorie_spesa.nome : '')}</div>
         </div>
         <div class="spesa-importo">€ ${Number(s.importo).toFixed(2)}</div>
       `;

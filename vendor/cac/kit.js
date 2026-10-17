@@ -1,4 +1,198 @@
 import { t as fileDellaScena } from "./src-8EwZr8RC.js";
+//#region ../regole/src/testo.ts
+/** Lettere Unicode, separate da un solo spazio, apostrofo o trattino. */
+var AMMESSO = /^[\p{L}]+([ '\-][\p{L}]+)*$/u;
+/**
+* 1. NFC; 2. spazi iniziali e finali tolti, spazi multipli ridotti a uno
+* (anche tabulazioni, a capo e spazi non separabili incollati da altrove);
+* 3. apostrofo tipografico ’ normalizzato a '. Maiuscole invariate.
+*/
+function normalizzaTesto(testo) {
+	return testo.normalize("NFC").trim().replace(/\s+/gu, " ").replace(/’/g, "'");
+}
+/** Lunghezza in caratteri, spazi compresi: dopo NFC una "è" conta 1. */
+function lunghezzaTesto(testoNormalizzato) {
+	return [...testoNormalizzato].length;
+}
+function controllaTesto(testo, maxCaratteri) {
+	const t = normalizzaTesto(testo);
+	if (t === "") return {
+		testo: t,
+		errore: { codice: "testo_vuoto" }
+	};
+	if (!AMMESSO.test(t)) return {
+		testo: t,
+		errore: { codice: "testo_caratteri" }
+	};
+	const n = lunghezzaTesto(t);
+	if (n > maxCaratteri) return {
+		testo: t,
+		errore: {
+			codice: "testo_lungo",
+			massimo: maxCaratteri,
+			lunghezza: n
+		}
+	};
+	return {
+		testo: t,
+		errore: null
+	};
+}
+/** Messaggio per il cliente; `etichetta` è il nome dell'opzione (es. "Ricamo"). */
+function messaggioTesto(e, etichetta) {
+	switch (e.codice) {
+		case "testo_vuoto": return `${etichetta}: scrivi il testo da ricamare.`;
+		case "testo_caratteri": return `${etichetta}: sono ammesse solo lettere, separate da un solo spazio, apostrofo o trattino.`;
+		case "testo_lungo": return `${etichetta}: al massimo ${e.massimo} caratteri, spazi compresi (ora sono ${e.lunghezza}).`;
+	}
+}
+//#endregion
+//#region ../regole/src/collaudo.ts
+/** Voce propria di un record: "__proto__" o "constructor" non sono codici del catalogo. */
+function voce(r, k) {
+	return Object.hasOwn(r, k) ? r[k] : void 0;
+}
+function ePiano(x) {
+	return typeof x === "object" && x !== null && !Array.isArray(x);
+}
+/** Chiave della compatibilità (modello, opzione, materiale). */
+function chiave(modello, opzione, materiale) {
+	return `${modello}\u0000${opzione}\u0000${materiale}`;
+}
+var indici = /* @__PURE__ */ new WeakMap();
+function compatibili(catalogo) {
+	let s = indici.get(catalogo.compatibilita);
+	if (!s) {
+		s = new Set(catalogo.compatibilita.map((c) => chiave(c.modello, c.opzione, c.materiale)));
+		indici.set(catalogo.compatibilita, s);
+	}
+	return s;
+}
+/**
+* Materiali che si possono scegliere per un'opzione `materiale`, o per un
+* campo di un'opzione `testo` (es. 'filo'): ammessi, della famiglia giusta e
+* disponibili (con `gestionale`, anche esauriti), in ordine.
+*/
+function materialiSceglibili(catalogo, modello, opzione, campo, opzioni = {}) {
+	const o = voce(catalogo.modelli, modello)?.opzioni.find((x) => x.id === opzione);
+	if (!o) return [];
+	const famiglia = o.tipo === "materiale" ? o.famiglia : campo !== void 0 ? voce(o.materiali, campo) : void 0;
+	if (famiglia === void 0) return [];
+	const ammessi = compatibili(catalogo);
+	return Object.values(catalogo.materiali).filter((m) => m.famiglia === famiglia && (m.disponibile || opzioni.gestionale) && ammessi.has(chiave(modello, opzione, m.codice))).sort((a, b) => a.ordinamento - b.ordinamento || a.codice.localeCompare(b.codice));
+}
+/**
+* Collauda una configurazione ricevuta dall'esterno (in crea-checkout arriva
+* dal browser: non se ne dà per scontata nemmeno la forma).
+*/
+function collauda(ricevuta, catalogo, opzioniCollaudo = {}) {
+	const errori = [];
+	const errore = (codice, opzione, messaggio) => errori.push({
+		codice,
+		opzione,
+		messaggio
+	});
+	if (!ePiano(ricevuta) || typeof ricevuta.modello !== "string" || typeof ricevuta.versione_scena !== "number" || !ePiano(ricevuta.scelte)) {
+		errore("valore_non_valido", null, "Configurazione non valida.");
+		return {
+			ok: false,
+			errori
+		};
+	}
+	const cfg = ricevuta;
+	const modello = voce(catalogo.modelli, cfg.modello);
+	if (!modello) {
+		errore("modello_inesistente", null, "Questo prodotto non esiste.");
+		return {
+			ok: false,
+			errori
+		};
+	}
+	if (!modello.attivo && !opzioniCollaudo.gestionale) errore("modello_non_attivo", null, "Questo prodotto non è in vendita al momento.");
+	if (cfg.versione_scena !== modello.versione_scena) errore("versione_scena", null, "Il prodotto è stato aggiornato: ricarica la pagina e ripeti la configurazione.");
+	const opzioni = new Map(modello.opzioni.map((o) => [o.id, o]));
+	for (const id of Object.keys(cfg.scelte)) if (!opzioni.has(id)) errore("opzione_sconosciuta", id, `La scelta "${id}" non è prevista per questo prodotto.`);
+	const scelte = {};
+	for (const o of modello.opzioni) {
+		const valore = voce(cfg.scelte, o.id);
+		if (valore === void 0) {
+			if (o.obbligatoria) errore("opzione_mancante", o.id, `Manca una scelta: ${o.etichetta}.`);
+			continue;
+		}
+		const normalizzato = controllaOpzione(o, valore, modello, catalogo, errore, opzioniCollaudo);
+		if (normalizzato !== void 0) scelte[o.id] = normalizzato;
+	}
+	if (errori.length > 0) return {
+		ok: false,
+		errori
+	};
+	return {
+		ok: true,
+		configurazione: {
+			modello: cfg.modello,
+			versione_scena: cfg.versione_scena,
+			scelte
+		}
+	};
+}
+/** Controlla un valore; restituisce il valore normalizzato, o undefined se non è valido. */
+function controllaOpzione(o, valore, modello, catalogo, errore, opzioniCollaudo) {
+	const controllaCodice = (codice, famiglia) => {
+		if (typeof codice !== "string") {
+			errore("valore_non_valido", o.id, `${o.etichetta}: scelta non valida.`);
+			return false;
+		}
+		const m = voce(catalogo.materiali, codice);
+		if (!m) {
+			errore("materiale_inesistente", o.id, `${o.etichetta}: il materiale scelto non esiste.`);
+			return false;
+		}
+		if (m.famiglia !== famiglia || !compatibili(catalogo).has(chiave(modello.codice, o.id, codice))) {
+			errore("materiale_non_ammesso", o.id, `${o.etichetta}: ${m.nome} non è disponibile per questo prodotto.`);
+			return false;
+		}
+		if (!m.disponibile && !opzioniCollaudo.gestionale) {
+			errore("materiale_esaurito", o.id, `${o.etichetta}: ${m.nome} è esaurito.`);
+			return false;
+		}
+		return true;
+	};
+	switch (o.tipo) {
+		case "materiale": return controllaCodice(valore, o.famiglia) ? valore : void 0;
+		case "testo": {
+			if (!ePiano(valore) || typeof valore.testo !== "string") {
+				errore("valore_non_valido", o.id, `${o.etichetta}: scelta non valida.`);
+				return;
+			}
+			const campi = Object.keys(o.materiali);
+			if (Object.keys(valore).filter((k) => k !== "testo" && !campi.includes(k)).length > 0) {
+				errore("valore_non_valido", o.id, `${o.etichetta}: scelta non valida.`);
+				return;
+			}
+			let valido = true;
+			const codici = {};
+			for (const campo of campi) {
+				const codice = voce(valore, campo);
+				if (codice === void 0) {
+					errore("valore_non_valido", o.id, `${o.etichetta}: manca la scelta "${campo}".`);
+					valido = false;
+				} else if (!controllaCodice(codice, o.materiali[campo])) valido = false;
+				else codici[campo] = codice;
+			}
+			const t = controllaTesto(valore.testo, o.max_caratteri);
+			if (t.errore) {
+				errore(t.errore.codice, o.id, messaggioTesto(t.errore, o.etichetta));
+				valido = false;
+			}
+			if (!valido) return void 0;
+			return {
+				...codici,
+				testo: t.testo
+			};
+		}
+	}
+}
+//#endregion
 //#region ../regole/src/catalogo.ts
 var testo = (v) => {
 	if (typeof v !== "string") throw new Error(`Catalogo: atteso un testo, trovato ${String(v)}`);
@@ -146,4 +340,4 @@ function riepilogo(cfg, catalogo) {
 	return voci;
 }
 //#endregion
-export { catalogoDaRighe, fileDellaScena, riepilogo };
+export { catalogoDaRighe, collauda, controllaTesto, fileDellaScena, materialiSceglibili, messaggioTesto, riepilogo };

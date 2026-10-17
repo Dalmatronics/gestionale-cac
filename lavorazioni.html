@@ -94,7 +94,7 @@
   // Pagina Lavorazioni (progetto ecommerce, docs/ARCHITECTURE.md, 7.1): una
   // scheda per ogni riga degli ordini in corso, di qualunque canale.
   // Riepilogo e anteprima vengono dal kit dell'e-commerce (vendor/cac/).
-  import { catalogoDaRighe, riepilogo, fileDellaScena } from './vendor/cac/kit.js';
+  import { catalogoDaRighe, collauda, fileDellaScena, materialiSceglibili, riepilogo } from './vendor/cac/kit.js';
 
   const LABEL_CANALE = { social: "Social", market: "Market", telefono: "Telefono", email: "Email", ecommerce: "E-commerce" };
   const LABEL_STATO = { da_fare: "Da fare", in_lavorazione: "In lavorazione", pronto: "Pronto" };
@@ -102,11 +102,12 @@
   let righe = [];
   let catalogo = null;
   let scene = [];
+  let modelloDelProdotto = new Map();   // prodotti.id -> modello configurabile
 
   async function carica() {
     const [r, materiali, modelli, opzioni, campi, compat, sc] = await Promise.all([
       sb.from('righe_ordine')
-        .select('id, quantita, configurazione, versione_scena, note_lavorazione, stato_lavorazione, prodotti(nome), ordini!inner(id, data, canale, stato, note, clienti(nome_cognome, telefono))')
+        .select('id, prodotto_id, quantita, configurazione, versione_scena, note_lavorazione, stato_lavorazione, prodotti(nome), ordini!inner(id, data, canale, stato, note, clienti(nome_cognome, telefono))')
         .eq('ordini.stato', 'in_corso'),
       sb.from('materiali').select('*'),
       sb.from('modelli').select('*'),
@@ -125,6 +126,7 @@
       modello_opzione_campi: campi.data, modello_materiali: compat.data,
     });
     scene = sc.data;
+    modelloDelProdotto = new Map(modelli.data.filter(m => m.prodotto_id).map(m => [m.prodotto_id, catalogo.modelli[m.codice]]));
     righe = r.data.sort((a, b) => a.ordini.data.localeCompare(b.ordini.data) || a.ordini.id - b.ordini.id || a.id - b.id);
     mostra();
   }
@@ -164,6 +166,8 @@
     `;
     const dettagli = div.querySelector('.dettagli');
     dettagli.append(elencoScelte(r));
+    const pulsante = pulsanteConfigura(r, div);
+    if (pulsante) dettagli.append(pulsante);
     if (o.note) {
       const nota = document.createElement('div');
       nota.className = 'nota-ordine';
@@ -171,8 +175,135 @@
       dettagli.append(nota);
     }
     dettagli.append(campiLavorazione(r, div));
-    if (r.configurazione) preparaAnteprima(r, div.querySelector('.anteprima'));
+    if (r.configurazione) preparaAnteprima(r.configurazione, r.versione_scena, div.querySelector('.anteprima'));
     return div;
+  }
+
+  // ---------- configurazione compilata dal gestionale (ARCHITECTURE.md, 7.1) ----------
+  // Solo per gli ordini inseriti a mano: quelli dell'e-commerce sono pagati
+  // così come sono. Il prodotto deve corrispondere a un modello con una scena.
+  function modelloConfigurabile(r) {
+    const modello = modelloDelProdotto.get(r.prodotto_id);
+    if (!modello || modello.versione_scena === null) return null;
+    return scene.some(s => s.modello_codice === modello.codice && s.versione === modello.versione_scena) ? modello : null;
+  }
+
+  function pulsanteConfigura(r, schedaEl) {
+    if (r.ordini.canale === 'ecommerce' || !modelloConfigurabile(r)) return null;
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'secondary solo-schermo';
+    b.style.marginBottom = '12px';
+    b.textContent = r.configurazione ? 'Modifica la configurazione' : 'Compila la configurazione';
+    b.addEventListener('click', () => {
+      const elenco = schedaEl.querySelector('.scelte, .senza-configurazione');
+      elenco.replaceWith(formConfigurazione(r, schedaEl));
+      b.remove();
+    });
+    return b;
+  }
+
+  let progressivo = 0;
+
+  function formConfigurazione(r, schedaEl) {
+    const modello = modelloConfigurabile(r);
+    const attuale = r.configurazione ? r.configurazione.scelte : {};
+    const form = document.createElement('form');
+    form.className = 'form-configurazione';
+    const leggi = [];   // funzioni che restituiscono [id opzione, valore] oppure null
+
+    const menu = (etichetta, materiali, scelto, contenitore) => {
+      const id = `cfg-${r.id}-${++progressivo}`;
+      const box = document.createElement('div');
+      box.innerHTML = `<label for="${id}">${esc(etichetta)}</label>`;
+      const sel = document.createElement('select');
+      sel.id = id;
+      sel.style.marginBottom = '12px';
+      for (const m of materiali) {
+        const opt = new Option(m.disponibile ? m.nome : `${m.nome} (esaurito)`, m.codice);
+        opt.selected = m.codice === scelto;
+        sel.append(opt);
+      }
+      box.append(sel);
+      contenitore.append(box);
+      return sel;
+    };
+
+    for (const o of modello.opzioni) {
+      if (o.tipo === 'materiale') {
+        const sel = menu(o.etichetta, materialiSceglibili(catalogo, modello.codice, o.id, undefined, { gestionale: true }), attuale[o.id], form);
+        leggi.push(() => [o.id, sel.value]);
+        continue;
+      }
+      // opzione testo (es. ricamo)
+      const valore = attuale[o.id] && typeof attuale[o.id] === 'object' ? attuale[o.id] : null;
+      const gruppo = document.createElement('fieldset');
+      gruppo.style.cssText = 'border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin:0 0 14px';
+      const legenda = document.createElement('legend');
+      legenda.style.cssText = 'font-size:13px;font-weight:600';
+      legenda.textContent = o.etichetta;
+      gruppo.append(legenda);
+      let attivo = null;
+      if (!o.obbligatoria) {
+        const l = document.createElement('label');
+        l.style.fontWeight = '400';
+        attivo = document.createElement('input');
+        attivo.type = 'checkbox';
+        attivo.checked = !!valore;
+        l.append(attivo, ` Con ${o.etichetta.toLowerCase()}`);
+        gruppo.append(l);
+      }
+      const testo = document.createElement('input');
+      testo.type = 'text';
+      testo.setAttribute('aria-label', `${o.etichetta}: testo`);
+      testo.placeholder = `Testo (massimo ${o.max_caratteri} caratteri)`;
+      testo.value = valore ? valore.testo : '';
+      testo.style.cssText = 'width:100%;padding:9px 11px;border:1px solid var(--border);border-radius:8px;font-size:15px;margin:6px 0 10px';
+      gruppo.append(testo);
+      form.append(gruppo);
+      const etichette = { carattere: 'Carattere', filo: 'Colore del filo' };
+      const campi = Object.keys(o.materiali).map(campo => [campo,
+        menu(etichette[campo] || campo, materialiSceglibili(catalogo, modello.codice, o.id, campo, { gestionale: true }), valore && valore[campo], gruppo)]);
+      leggi.push(() => {
+        if (attivo && !attivo.checked) return null;
+        return [o.id, { testo: testo.value, ...Object.fromEntries(campi.map(([c, sel]) => [c, sel.value])) }];
+      });
+    }
+
+    const avvisi = document.createElement('div');
+    avvisi.className = 'salvato errore';
+    avvisi.setAttribute('aria-live', 'polite');
+    const azioni = document.createElement('div');
+    azioni.style.cssText = 'display:flex;gap:10px;margin-bottom:12px';
+    azioni.innerHTML = '<button type="submit">Salva configurazione</button><button type="button" class="secondary">Annulla</button>';
+    form.append(avvisi, azioni);
+
+    const configurazione = () => ({
+      modello: modello.codice, versione_scena: modello.versione_scena,
+      scelte: Object.fromEntries(leggi.map(f => f()).filter(Boolean)),
+    });
+    const anteprima = schedaEl.querySelector('.anteprima');
+    const aggiorna = () => {
+      const esito = collauda(configurazione(), catalogo, { gestionale: true });
+      avvisi.textContent = esito.ok ? '' : esito.errori.map(e => e.messaggio).join(' ');
+      if (esito.ok) preparaAnteprima(esito.configurazione, modello.versione_scena, anteprima);
+      return esito;
+    };
+    form.addEventListener('change', aggiorna);
+    form.addEventListener('input', e => { if (e.target.type === 'text') aggiorna(); });
+    azioni.querySelector('.secondary').addEventListener('click', () => schedaEl.replaceWith(scheda(r)));
+    form.addEventListener('submit', async e => {
+      e.preventDefault();
+      const esito = aggiorna();
+      if (!esito.ok) return;
+      const campi = { configurazione: esito.configurazione, versione_scena: modello.versione_scena };
+      const { error } = await sb.from('righe_ordine').update(campi).eq('id', r.id);
+      if (error) { avvisi.textContent = 'Non salvato: ' + error.message; return; }
+      Object.assign(r, campi);
+      schedaEl.replaceWith(scheda(r));
+    });
+    setTimeout(aggiorna);
+    return form;
   }
 
   function elencoScelte(r) {
@@ -329,13 +460,13 @@
     return workers.get(chiave);
   }
 
-  async function preparaAnteprima(r, contenitore) {
-    const scena = scene.find(s => s.modello_codice === r.configurazione.modello && s.versione === r.versione_scena);
+  async function preparaAnteprima(configurazione, versione, contenitore) {
+    const scena = scene.find(s => s.modello_codice === configurazione.modello && s.versione === versione);
     if (!scena) { contenitore.innerHTML = '<p class="attesa">Scena non disponibile per l\'anteprima.</p>'; return; }
-    contenitore.innerHTML = '<p class="attesa">Preparazione dell\'anteprima…</p>';
+    if (!contenitore.querySelector('canvas')) contenitore.innerHTML = '<p class="attesa">Preparazione dell\'anteprima…</p>';
     try {
       const disegna = await workerPer(scena);
-      const img = await disegna(r.configurazione);
+      const img = await disegna(configurazione);
       const canvas = document.createElement('canvas');
       canvas.width = img.width; canvas.height = img.height;
       canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(img.data), img.width, img.height), 0, 0);

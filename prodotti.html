@@ -7,6 +7,7 @@
 <link rel="icon" href="logo.png">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="supabase-client.js"></script>
+<script src="html.js"></script>
 <script src="menu.js"></script>
 <link rel="stylesheet" href="tema.css">
 <style>
@@ -264,7 +265,7 @@
 
     filtroProdottoDropdown.innerHTML = risultati.length === 0
       ? `<div class="autocomplete-item nessuno">Nessun prodotto trovato</div>`
-      : risultati.map(p => `<div class="autocomplete-item" data-nome="${p.nome}">${p.nome}</div>`).join('');
+      : risultati.map(p => `<div class="autocomplete-item" data-nome="${esc(p.nome)}">${esc(p.nome)}</div>`).join('');
 
     filtroProdottoDropdown.style.display = 'block';
 
@@ -308,8 +309,8 @@
       div.className = "prodotto-row" + (p.attivo ? "" : " non-attivo");
       div.innerHTML = `
         <div>
-          <div class="prodotto-nome">${p.nome}${p.attivo ? '' : ' (non attivo)'}</div>
-          <div class="prodotto-dettaglio">${p.descrizione || ''}</div>
+          <div class="prodotto-nome">${esc(p.nome)}${p.attivo ? '' : ' (non attivo)'}</div>
+          <div class="prodotto-dettaglio">${esc(p.descrizione)}</div>
         </div>
         <div class="prodotto-prezzo">€ ${Number(p.prezzo).toFixed(2)}</div>
       `;

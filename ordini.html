@@ -7,6 +7,7 @@
 <link rel="icon" href="logo.png">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="supabase-client.js"></script>
+<script src="html.js"></script>
 <script src="menu.js"></script>
 <link rel="stylesheet" href="tema.css">
 <style>
@@ -49,6 +50,8 @@
   .riga-prodotto .autocomplete-wrap input[type="text"] { margin-bottom: 0; }
   .riga-prodotto input.qta { flex: 1; margin-bottom: 0; }
   .riga-prodotto input.prezzo { flex: 1; margin-bottom: 0; }
+  .riga-configurata input[type="number"] { flex: 1; margin-bottom: 0; }
+  .etichetta-configurata { padding: 8px 4px; }
   .riga-prodotto .subtotale { flex: 1; font-size: 14px; padding-top: 12px; text-align: right; color: var(--text-muted); }
   .riga-prodotto button { padding: 10px; background: transparent; color: var(--error); border: none; font-size: 16px; cursor: pointer; }
 
@@ -124,6 +127,7 @@
             <option value="market">Market</option>
             <option value="telefono">Telefono</option>
             <option value="email">Email</option>
+            <option value="ecommerce">E-commerce</option>
           </select>
         </div>
       </div>
@@ -264,9 +268,12 @@
   let modalitaPagamentoCache = [];
   let ordiniCache = [];
   let ordineInDettaglio = null;
-  let righeCorrenti = []; // { prodotto_id, quantita, prezzo_applicato }
+  // { prodotto_id, quantita, prezzo_applicato } più, per le righe salvate, i dati
+  // della scheda di lavoro (configurazione, versione_scena, note_lavorazione,
+  // stato_lavorazione): vanno conservati quando l'ordine viene risalvato.
+  let righeCorrenti = [];
 
-  const LABEL_CANALE = { social: "Social", market: "Market", telefono: "Telefono", email: "Email" };
+  const LABEL_CANALE = { social: "Social", market: "Market", telefono: "Telefono", email: "Email", ecommerce: "E-commerce" };
   const LABEL_STATO_PAGAMENTO = { pagato: "Pagato", non_pagato: "Non pagato", parziale: "Parziale" };
   const LABEL_STATO = { in_corso: "In corso", completato: "Completato", annullato: "Annullato" };
 
@@ -332,7 +339,7 @@
 
     clienteDropdown.innerHTML = risultati.length === 0
       ? `<div class="autocomplete-item nessuno">Nessun cliente trovato</div>`
-      : risultati.map(c => `<div class="autocomplete-item" data-id="${c.id}">${c.nome_cognome}</div>`).join('');
+      : risultati.map(c => `<div class="autocomplete-item" data-id="${c.id}">${esc(c.nome_cognome)}</div>`).join('');
 
     clienteDropdown.style.display = 'block';
 
@@ -368,6 +375,21 @@
       div.className = "riga-prodotto";
 
       const prodottoSelezionato = prodottiCache.find(p => p.id == riga.prodotto_id);
+
+      // Riga configurata online: prodotto, quantità e prezzo sono quelli pagati
+      // e la configurazione è l'istruzione di produzione, quindi non si modifica.
+      if (riga.configurazione) {
+        div.classList.add('riga-configurata');
+        div.innerHTML = `
+          <div class="autocomplete-wrap"><input type="text" value="${prodottoSelezionato ? prodottoSelezionato.nome : 'Prodotto'}" disabled title="Configurato online: non modificabile"></div>
+          <input type="number" value="${riga.quantita}" disabled>
+          <input type="number" value="${riga.prezzo_applicato}" disabled>
+          <div class="subtotale">€ ${(riga.quantita * riga.prezzo_applicato).toFixed(2)}</div>
+          <span class="etichetta-configurata" title="Configurato online: vedi la scheda in Lavorazioni">🔒</span>
+        `;
+        container.appendChild(div);
+        return;
+      }
 
       div.innerHTML = `
         <div class="autocomplete-wrap">
@@ -521,12 +543,20 @@
       return;
     }
 
-    const righeDaInserire = righeValide.map(r => ({
-      ordine_id: ordineId,
-      prodotto_id: r.prodotto_id,
-      quantita: r.quantita,
-      prezzo_applicato: r.prezzo_applicato,
-    }));
+    // Le righe vengono cancellate e reinserite: i dati della scheda di lavoro
+    // si riportano solo se presenti, così il salvataggio funziona anche su un
+    // database senza quelle colonne.
+    const CAMPI_SCHEDA = ['configurazione', 'versione_scena', 'note_lavorazione', 'stato_lavorazione'];
+    const righeDaInserire = righeValide.map(r => {
+      const riga = {
+        ordine_id: ordineId,
+        prodotto_id: r.prodotto_id,
+        quantita: r.quantita,
+        prezzo_applicato: r.prezzo_applicato,
+      };
+      CAMPI_SCHEDA.forEach(c => { if (r[c] !== undefined && r[c] !== null) riga[c] = r[c]; });
+      return riga;
+    });
     ({ error } = await sb.from('righe_ordine').insert(righeDaInserire));
 
     if (error) {
@@ -605,7 +635,7 @@
 
     filtroClienteDropdown.innerHTML = risultati.length === 0
       ? `<div class="autocomplete-item nessuno">Nessun cliente trovato</div>`
-      : risultati.map(c => `<div class="autocomplete-item" data-id="${c.id}">${c.nome_cognome}</div>`).join('');
+      : risultati.map(c => `<div class="autocomplete-item" data-id="${c.id}">${esc(c.nome_cognome)}</div>`).join('');
 
     filtroClienteDropdown.style.display = 'block';
 
@@ -689,7 +719,7 @@
       div.className = "ordine-row";
       div.innerHTML = `
         <div>
-          <div class="ordine-titolo">${chiTitolo} — ${new Date(o.data).toLocaleDateString('it-IT')}</div>
+          <div class="ordine-titolo">${esc(chiTitolo)} — ${new Date(o.data).toLocaleDateString('it-IT')}</div>
           <div class="ordine-dettaglio">
             ${(o.righe_ordine || []).length} prodotto/i ·
             <span class="badge ${o.stato_pagamento}">${LABEL_STATO_PAGAMENTO[o.stato_pagamento] || o.stato_pagamento}</span>
@@ -737,7 +767,7 @@
     `).join('');
 
     document.getElementById('dettaglio-contenuto').innerHTML = `
-      <div class="dettaglio-riga"><span class="etichetta">Cliente / Canale</span><span>${chiTitolo}</span></div>
+      <div class="dettaglio-riga"><span class="etichetta">Cliente / Canale</span><span>${esc(chiTitolo)}</span></div>
       <div class="dettaglio-riga"><span class="etichetta">Data</span><span>${new Date(o.data).toLocaleDateString('it-IT')}</span></div>
       <div class="dettaglio-riga"><span class="etichetta">Stato ordine</span><span>${LABEL_STATO[o.stato] || o.stato}</span></div>
       <div class="dettaglio-riga"><span class="etichetta">Pagamento</span><span class="badge ${o.stato_pagamento}">${LABEL_STATO_PAGAMENTO[o.stato_pagamento] || o.stato_pagamento}</span></div>
@@ -749,7 +779,7 @@
       <div class="totale-riga" style="border-top:1px solid var(--border); margin-top:6px;">
         <span>Totale ordine</span><span>€ ${totale.toFixed(2)}</span>
       </div>
-      ${o.note ? `<h3 class="sezione-dettaglio">Note</h3><div class="dettaglio-nota">${o.note}</div>` : ''}
+      ${o.note ? `<h3 class="sezione-dettaglio">Note</h3><div class="dettaglio-nota">${esc(o.note)}</div>` : ''}
     `;
 
     overlayDettaglio.classList.add('aperto');
@@ -788,7 +818,9 @@
     document.getElementById('note').value = o.note || '';
 
     righeCorrenti = (o.righe_ordine || []).map(r => ({
-      prodotto_id: r.prodotto_id, quantita: r.quantita, prezzo_applicato: r.prezzo_applicato
+      prodotto_id: r.prodotto_id, quantita: r.quantita, prezzo_applicato: r.prezzo_applicato,
+      configurazione: r.configurazione, versione_scena: r.versione_scena,
+      note_lavorazione: r.note_lavorazione, stato_lavorazione: r.stato_lavorazione,
     }));
     if (righeCorrenti.length === 0) righeCorrenti.push({ prodotto_id: '', quantita: 1, prezzo_applicato: 0 });
     renderRighe();

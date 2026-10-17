@@ -7,6 +7,7 @@
 <link rel="icon" href="logo.png">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="supabase-client.js"></script>
+<script src="html.js"></script>
 <script src="menu.js"></script>
 <link rel="stylesheet" href="tema.css">
 <style>
@@ -263,11 +264,11 @@
       div.className = "cliente-row";
       div.innerHTML = `
         <div>
-          <div class="cliente-nome">${c.nome_cognome}</div>
-          <div class="cliente-contatto">${c.telefono || ''} ${c.email ? '· ' + c.email : ''}</div>
+          <div class="cliente-nome">${esc(c.nome_cognome)}</div>
+          <div class="cliente-contatto">${esc(c.telefono)} ${c.email ? '· ' + esc(c.email) : ''}</div>
         </div>
         <div class="cliente-azioni">
-          <a href="ordini.html?cliente_id=${c.id}" class="btn-nuovo-ordine" title="Nuovo ordine per ${c.nome_cognome}">
+          <a href="ordini.html?cliente_id=${c.id}" class="btn-nuovo-ordine" title="Nuovo ordine per ${esc(c.nome_cognome)}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
           </a>
           <span style="color:var(--text-muted); font-size:13px;">Modifica ›</span>

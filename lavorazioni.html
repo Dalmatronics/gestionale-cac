@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Lavorazioni — Gestionale</title>
+<link rel="icon" href="logo.png">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="supabase-client.js"></script>
+<script src="html.js"></script>
+<script src="menu.js"></script>
+<link rel="stylesheet" href="tema.css">
+<link rel="stylesheet" href="vendor/cac/font.css">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); font-family: -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--text); }
+  header { position: fixed; top:0; left:0; right:0; z-index: 900; background: var(--accent-dark); color: white; padding: 16px 20px; }
+  header h1 { font-size: 18px; margin: 0; }
+  main { max-width: 900px; margin: 0 auto; padding: 76px 16px 60px; }
+
+  .card { background: var(--card); border-radius: 12px; padding: 24px; box-shadow: 0 2px 10px rgba(0,0,0,0.05); margin-bottom: 24px; }
+  .card h2 { font-size: 16px; margin: 0 0 18px; }
+  label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 5px; }
+  select, textarea {
+    width: 100%; padding: 11px 13px; border: 1px solid var(--border); border-radius: 8px;
+    font-size: 15px; font-family: inherit; background: white;
+  }
+  select:focus, textarea:focus { outline: none; border-color: var(--accent); }
+  button { padding: 12px 18px; background: var(--accent); color: white; border: none; border-radius: 8px; font-size: 15px; font-weight: 600; cursor: pointer; }
+  button:hover { background: var(--accent-dark); }
+  button.secondary { background: transparent; color: var(--text-muted); border: 1px solid var(--border); }
+  .filtri { display: flex; gap: 12px; align-items: flex-end; }
+  .filtri > div { flex: 1; }
+  .conteggio { color: var(--text-muted); font-size: 14px; margin: 0 0 12px; }
+
+  .scheda { background: var(--card); border-radius: 12px; padding: 20px 24px; box-shadow: 0 2px 10px rgba(0,0,0,0.05); margin-bottom: 20px; }
+  .scheda-testa { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 14px; }
+  .scheda-testa h3 { margin: 0; font-size: 17px; }
+  .scheda-testa .chi { color: var(--text-muted); font-size: 14px; text-align: right; }
+  .scheda-corpo { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+  @media (max-width: 700px) { .scheda-corpo { grid-template-columns: minmax(0, 1fr); } }
+  .scelte { margin: 0 0 12px; display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; font-size: 15px; }
+  .scelte dt { color: var(--text-muted); }
+  .scelte dd { margin: 0; font-weight: 600; }
+  .campione { display: inline-block; width: 14px; height: 14px; border-radius: 50%; border: 1px solid var(--border); vertical-align: -2px; margin-right: 6px; }
+  .senza-configurazione { color: var(--text-muted); font-style: italic; margin: 0 0 12px; }
+  .nota-ordine { background: white; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; font-size: 14px; white-space: pre-wrap; margin-bottom: 12px; }
+  .anteprima canvas { width: 100%; height: auto; border-radius: 8px; display: block; background: white; }
+  .anteprima .attesa { color: var(--text-muted); font-size: 14px; }
+  .stato-riga { display: flex; gap: 12px; margin-top: 12px; }
+  .stato-riga > div { flex: 1; }
+  .salvato { font-size: 13px; color: var(--accent-dark); min-height: 18px; margin-top: 4px; }
+  .salvato.errore { color: var(--error); }
+  .badge-stato { font-size: 12px; font-weight: 600; padding: 3px 8px; border-radius: 999px; background: var(--border); }
+  .badge-stato.pronto { background: var(--accent); color: white; }
+
+  @media print {
+    header, #btn-menu, #pannello-menu, .card.filtri-card, .solo-schermo { display: none !important; }
+    body { background: white; }
+    main { padding: 0; max-width: none; }
+    .scheda { box-shadow: none; break-after: page; padding: 0; }
+    textarea { border: none; resize: none; }
+  }
+</style>
+</head>
+<body style="visibility:hidden;">
+<header><h1>Lavorazioni</h1></header>
+
+<main>
+  <div class="card filtri-card">
+    <h2>Schede di lavoro degli ordini in corso</h2>
+    <div class="filtri">
+      <div>
+        <label for="filtro_stato">Stato di lavorazione</label>
+        <select id="filtro_stato">
+          <option value="aperte">Da fare e in lavorazione</option>
+          <option value="da_fare">Da fare</option>
+          <option value="in_lavorazione">In lavorazione</option>
+          <option value="pronto">Pronte</option>
+          <option value="">Tutte</option>
+        </select>
+      </div>
+      <div style="flex:0">
+        <button type="button" class="secondary" id="btn-stampa">Stampa</button>
+      </div>
+    </div>
+  </div>
+
+  <p class="conteggio" id="conteggio"></p>
+  <div id="schede"></div>
+</main>
+
+<script type="module">
+  // Pagina Lavorazioni (progetto ecommerce, docs/ARCHITECTURE.md, 7.1): una
+  // scheda per ogni riga degli ordini in corso, di qualunque canale.
+  // Riepilogo e anteprima vengono dal kit dell'e-commerce (vendor/cac/).
+  import { catalogoDaRighe, riepilogo, fileDellaScena } from './vendor/cac/kit.js';
+
+  const LABEL_CANALE = { social: "Social", market: "Market", telefono: "Telefono", email: "Email", ecommerce: "E-commerce" };
+  const LABEL_STATO = { da_fare: "Da fare", in_lavorazione: "In lavorazione", pronto: "Pronto" };
+
+  let righe = [];
+  let catalogo = null;
+  let scene = [];
+
+  async function carica() {
+    const [r, materiali, modelli, opzioni, campi, compat, sc] = await Promise.all([
+      sb.from('righe_ordine')
+        .select('id, quantita, configurazione, versione_scena, note_lavorazione, stato_lavorazione, prodotti(nome), ordini!inner(id, data, canale, stato, note, clienti(nome_cognome, telefono))')
+        .eq('ordini.stato', 'in_corso'),
+      sb.from('materiali').select('*'),
+      sb.from('modelli').select('*'),
+      sb.from('modello_opzioni').select('*'),
+      sb.from('modello_opzione_campi').select('*'),
+      sb.from('modello_materiali').select('*'),
+      sb.from('scene').select('modello_codice, versione, dati, percorso_storage'),
+    ]);
+    const errore = [r, materiali, modelli, opzioni, campi, compat, sc].find(x => x.error);
+    if (errore) {
+      document.getElementById('schede').innerHTML = `<div class="card">Errore nel caricamento: ${esc(errore.error.message)}</div>`;
+      return;
+    }
+    catalogo = catalogoDaRighe({
+      materiali: materiali.data, modelli: modelli.data, modello_opzioni: opzioni.data,
+      modello_opzione_campi: campi.data, modello_materiali: compat.data,
+    });
+    scene = sc.data;
+    righe = r.data.sort((a, b) => a.ordini.data.localeCompare(b.ordini.data) || a.ordini.id - b.ordini.id || a.id - b.id);
+    mostra();
+  }
+
+  document.getElementById('filtro_stato').addEventListener('change', mostra);
+  document.getElementById('btn-stampa').addEventListener('click', () => window.print());
+
+  function mostra() {
+    const filtro = document.getElementById('filtro_stato').value;
+    const visibili = righe.filter(r =>
+      filtro === '' ? true : filtro === 'aperte' ? r.stato_lavorazione !== 'pronto' : r.stato_lavorazione === filtro);
+    document.getElementById('conteggio').textContent =
+      visibili.length === 1 ? '1 scheda' : `${visibili.length} schede`;
+    const contenitore = document.getElementById('schede');
+    contenitore.replaceChildren(...visibili.map(scheda));
+  }
+
+  // ---------- una scheda ----------
+  function scheda(r) {
+    const o = r.ordini;
+    const div = document.createElement('article');
+    div.className = 'scheda';
+    const chi = o.clienti ? o.clienti.nome_cognome : (LABEL_CANALE[o.canale] || o.canale || '');
+    const contatto = o.clienti && o.clienti.telefono ? ` · ${o.clienti.telefono}` : '';
+    const prodotto = r.prodotti ? r.prodotti.nome : 'Prodotto';
+    const quantita = Number(r.quantita) === 1 ? '' : ` × ${Number(r.quantita)}`;
+
+    div.innerHTML = `
+      <div class="scheda-testa">
+        <h3>${esc(prodotto)}${esc(quantita)} <span class="badge-stato ${esc(r.stato_lavorazione)}">${esc(LABEL_STATO[r.stato_lavorazione] || r.stato_lavorazione)}</span></h3>
+        <div class="chi">${esc(chi)}${esc(contatto)}<br>Ordine n. ${o.id} del ${new Date(o.data).toLocaleDateString('it-IT')} · ${esc(LABEL_CANALE[o.canale] || o.canale || '')}</div>
+      </div>
+      <div class="scheda-corpo">
+        <div class="dettagli"></div>
+        <div class="anteprima"></div>
+      </div>
+    `;
+    const dettagli = div.querySelector('.dettagli');
+    dettagli.append(elencoScelte(r));
+    if (o.note) {
+      const nota = document.createElement('div');
+      nota.className = 'nota-ordine';
+      nota.textContent = `Note dell'ordine: ${o.note}`;
+      dettagli.append(nota);
+    }
+    dettagli.append(campiLavorazione(r, div));
+    if (r.configurazione) preparaAnteprima(r, div.querySelector('.anteprima'));
+    return div;
+  }
+
+  function elencoScelte(r) {
+    if (!r.configurazione) {
+      const p = document.createElement('p');
+      p.className = 'senza-configurazione';
+      p.textContent = 'Nessuna configurazione: dettagli nelle note di lavorazione.';
+      return p;
+    }
+    const dl = document.createElement('dl');
+    dl.className = 'scelte';
+    let voci;
+    try { voci = riepilogo(r.configurazione, catalogo); }
+    catch { voci = [{ etichetta: 'Configurazione', valore: JSON.stringify(r.configurazione.scelte) }]; }
+    for (const v of voci) {
+      const dt = document.createElement('dt');
+      dt.textContent = v.etichetta;
+      const dd = document.createElement('dd');
+      const colore = coloreDi(r.configurazione.scelte[v.opzione]);
+      if (colore) {
+        const c = document.createElement('span');
+        c.className = 'campione';
+        c.style.background = colore;
+        dd.append(c);
+      }
+      dd.append(v.valore);
+      dl.append(dt, dd);
+    }
+    // per la macchina da ricamo: il nome del font della macchina
+    for (const scelta of Object.values(r.configurazione.scelte)) {
+      if (typeof scelta !== 'object') continue;
+      for (const codice of Object.values(scelta)) {
+        const m = catalogo.materiali[codice];
+        if (m && m.categoria === 'carattere') {
+          const dt = document.createElement('dt');
+          dt.textContent = 'Font macchina';
+          const dd = document.createElement('dd');
+          dd.textContent = m.font_macchina || `da definire (web: ${m.nome})`;
+          dl.append(dt, dd);
+        }
+      }
+    }
+    return dl;
+  }
+
+  function coloreDi(scelta) {
+    const codice = typeof scelta === 'string' ? scelta : scelta && scelta.filo;
+    const m = codice && catalogo.materiali[codice];
+    return m && 'colore_hex' in m ? m.colore_hex : null;
+  }
+
+  // ---------- note e stato, salvati subito ----------
+  function campiLavorazione(r, schedaEl) {
+    const box = document.createElement('div');
+    box.innerHTML = `
+      <label for="note-${r.id}">Note di lavorazione</label>
+      <textarea id="note-${r.id}" rows="4" placeholder="Fantasie, tessuti, ricamo, preferenze del cliente…"></textarea>
+      <div class="stato-riga">
+        <div>
+          <label for="stato-${r.id}">Stato</label>
+          <select id="stato-${r.id}">
+            <option value="da_fare">Da fare</option>
+            <option value="in_lavorazione">In lavorazione</option>
+            <option value="pronto">Pronto</option>
+          </select>
+        </div>
+      </div>
+      <div class="salvato solo-schermo" aria-live="polite"></div>
+    `;
+    const note = box.querySelector('textarea');
+    const stato = box.querySelector('select');
+    const esito = box.querySelector('.salvato');
+    note.value = r.note_lavorazione || '';
+    stato.value = r.stato_lavorazione;
+
+    async function salva(campi) {
+      esito.className = 'salvato solo-schermo';
+      esito.textContent = 'Salvataggio…';
+      const { error } = await sb.from('righe_ordine').update(campi).eq('id', r.id);
+      if (error) {
+        esito.className = 'salvato solo-schermo errore';
+        esito.textContent = 'Non salvato: ' + error.message;
+        return false;
+      }
+      Object.assign(r, campi);
+      esito.textContent = 'Salvato.';
+      return true;
+    }
+    note.addEventListener('change', () => salva({ note_lavorazione: note.value.trim() || null }));
+    stato.addEventListener('change', async () => {
+      if (await salva({ stato_lavorazione: stato.value })) {
+        const badge = schedaEl.querySelector('.badge-stato');
+        badge.className = `badge-stato ${stato.value}`;
+        badge.textContent = LABEL_STATO[stato.value];
+      }
+    });
+    return box;
+  }
+
+  // ---------- anteprima senza filigrana, con il renderer dell'e-commerce ----------
+  const workers = new Map();   // un worker per scena, condiviso tra le schede
+
+  function urlCatalogo(percorso) {
+    return new URL(`${SUPABASE_URL}/storage/v1/object/public/catalogo/${percorso}`, location.href).href;
+  }
+
+  async function fileFont() {
+    const base = new URL('vendor/cac/', location.href);
+    const css = await (await fetch(new URL('font.css', base))).text();
+    const out = [];
+    for (const blocco of css.matchAll(/@font-face\s*{([^}]*)}/g)) {
+      const prop = n => (new RegExp(`${n}:\\s*([^;]+);`).exec(blocco[1]) || [])[1];
+      const url = (/url\(([^)]+)\)/.exec(prop('src') || '') || [])[1];
+      if (!url) continue;
+      const f = { famiglia: prop('font-family').trim().replace(/^'|'$/g, ''), url: new URL(url, base).href,
+        stile: (prop('font-style') || 'normal').trim(), peso: (prop('font-weight') || '400').trim() };
+      if (prop('unicode-range')) f.unicodeRange = prop('unicode-range').trim();
+      out.push(f);
+    }
+    return out;
+  }
+
+  function workerPer(scena) {
+    const chiave = `${scena.modello_codice}/${scena.versione}`;
+    if (!workers.has(chiave)) {
+      workers.set(chiave, (async () => {
+        const w = new Worker(new URL('vendor/cac/renderer-worker.js', location.href), { type: 'module' });
+        const fantasie = Object.values(catalogo.materiali)
+          .filter(m => m.categoria === 'tessuto' && m.aspetto === 'fantasia').map(m => m.immagine_path);
+        const attese = new Map();
+        let prossimo = 1;
+        const font = await fileFont();
+        await new Promise((ok, ko) => {
+          w.onmessage = e => e.data.tipo === 'pronto' ? ok() : ko(new Error(e.data.messaggio));
+          w.postMessage({
+            tipo: 'carica', scena: scena.dati, materiali: catalogo.materiali, font,
+            urlScena: Object.fromEntries(fileDellaScena(scena.dati).map(f => [f, urlCatalogo(scena.percorso_storage + f)])),
+            urlFantasie: Object.fromEntries([...new Set(fantasie)].map(p => [p, urlCatalogo(p)])),
+          });
+        });
+        w.onmessage = e => {
+          const a = attese.get(e.data.id);
+          attese.delete(e.data.id);
+          if (!a) return;
+          e.data.tipo === 'immagine' ? a.ok(e.data.immagine) : a.ko(new Error(e.data.messaggio));
+        };
+        return cfg => new Promise((ok, ko) => {
+          const id = prossimo++;
+          attese.set(id, { ok, ko });
+          w.postMessage({ tipo: 'render', id, configurazione: cfg });
+        });
+      })());
+    }
+    return workers.get(chiave);
+  }
+
+  async function preparaAnteprima(r, contenitore) {
+    const scena = scene.find(s => s.modello_codice === r.configurazione.modello && s.versione === r.versione_scena);
+    if (!scena) { contenitore.innerHTML = '<p class="attesa">Scena non disponibile per l\'anteprima.</p>'; return; }
+    contenitore.innerHTML = '<p class="attesa">Preparazione dell\'anteprima…</p>';
+    try {
+      const disegna = await workerPer(scena);
+      const img = await disegna(r.configurazione);
+      const canvas = document.createElement('canvas');
+      canvas.width = img.width; canvas.height = img.height;
+      canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(img.data), img.width, img.height), 0, 0);
+      canvas.setAttribute('role', 'img');
+      canvas.setAttribute('aria-label', 'Anteprima del prodotto configurato');
+      contenitore.replaceChildren(canvas);
+    } catch (e) {
+      contenitore.innerHTML = `<p class="attesa">Anteprima non disponibile: ${esc(e.message)}</p>`;
+    }
+  }
+
+  // ---------- avvio (in fondo: le dichiarazioni sopra devono esistere già) ----------
+  const { data: { session } } = await sb.auth.getSession();
+  if (!session) { window.location.href = "index.html"; }
+  else {
+    document.body.style.visibility = "visible";
+    await carica();
+  }
+</script>
+</body>
+</html>

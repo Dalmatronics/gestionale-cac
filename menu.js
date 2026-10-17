@@ -6,6 +6,7 @@ const VOCI_MENU = [
   { nome: "Clienti", link: "clienti.html" },
   { nome: "Prodotti", link: "prodotti.html" },
   { nome: "Ordini", link: "ordini.html" },
+  { nome: "Lavorazioni", link: "lavorazioni.html" },
   { nome: "Spese", link: "spese.html" },
   { nome: "Dashboard", link: "dashboard.html" },
 ];

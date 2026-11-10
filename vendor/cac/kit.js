@@ -340,4 +340,16 @@ function riepilogo(cfg, catalogo) {
 	return voci;
 }
 //#endregion
-export { catalogoDaRighe, collauda, controllaTesto, fileDellaScena, materialiSceglibili, messaggioTesto, riepilogo };
+//#region ../regole/src/scene.ts
+function scegliScena(scene, configurazione) {
+	const presenti = new Set(Object.keys(configurazione.scelte).filter((k) => configurazione.scelte[k] !== void 0));
+	let scelta = null;
+	for (const s of scene) {
+		const p = s.presuppone ?? [];
+		if (!p.every((o) => presenti.has(o))) continue;
+		if (scelta === null || p.length > (scelta.presuppone ?? []).length) scelta = s;
+	}
+	return scelta;
+}
+//#endregion
+export { catalogoDaRighe, collauda, controllaTesto, fileDellaScena, materialiSceglibili, messaggioTesto, riepilogo, scegliScena };

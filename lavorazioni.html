@@ -94,7 +94,7 @@
   // Pagina Lavorazioni (progetto ecommerce, docs/ARCHITECTURE.md, 7.1): una
   // scheda per ogni riga degli ordini in corso, di qualunque canale.
   // Riepilogo e anteprima vengono dal kit dell'e-commerce (vendor/cac/).
-  import { catalogoDaRighe, collauda, fileDellaScena, materialiSceglibili, riepilogo } from './vendor/cac/kit.js';
+  import { catalogoDaRighe, collauda, fileDellaScena, materialiSceglibili, riepilogo, scegliScena } from './vendor/cac/kit.js';
 
   const LABEL_CANALE = { social: "Social", market: "Market", telefono: "Telefono", email: "Email", ecommerce: "E-commerce" };
   const LABEL_STATO = { da_fare: "Da fare", in_lavorazione: "In lavorazione", pronto: "Pronto" };
@@ -114,7 +114,7 @@
       sb.from('modello_opzioni').select('*'),
       sb.from('modello_opzione_campi').select('*'),
       sb.from('modello_materiali').select('*'),
-      sb.from('scene').select('modello_codice, versione, dati, percorso_storage'),
+      sb.from('scene').select('modello_codice, versione, presuppone, dati, percorso_storage'),
     ]);
     const errore = [r, materiali, modelli, opzioni, campi, compat, sc].find(x => x.error);
     if (errore) {
@@ -185,7 +185,7 @@
   function modelloConfigurabile(r) {
     const modello = modelloDelProdotto.get(r.prodotto_id);
     if (!modello || modello.versione_scena === null) return null;
-    return scene.some(s => s.modello_codice === modello.codice && s.versione === modello.versione_scena) ? modello : null;
+    return scene.some(s => s.modello_codice === modello.codice && s.versione === modello.versione_scena && !(s.presuppone || []).length) ? modello : null;
   }
 
   function pulsanteConfigura(r, schedaEl) {
@@ -427,7 +427,7 @@
   }
 
   function workerPer(scena) {
-    const chiave = `${scena.modello_codice}/${scena.versione}`;
+    const chiave = `${scena.modello_codice}/${scena.versione}/${(scena.presuppone || []).join('+')}`;
     if (!workers.has(chiave)) {
       workers.set(chiave, (async () => {
         const w = new Worker(new URL('vendor/cac/renderer-worker.js', location.href), { type: 'module' });
@@ -461,7 +461,8 @@
   }
 
   async function preparaAnteprima(configurazione, versione, contenitore) {
-    const scena = scene.find(s => s.modello_codice === configurazione.modello && s.versione === versione);
+    // tra le varianti della versione (es. con e senza ricamo), quella che corrisponde alla configurazione
+    const scena = scegliScena(scene.filter(s => s.modello_codice === configurazione.modello && s.versione === versione), configurazione);
     if (!scena) { contenitore.innerHTML = '<p class="attesa">Scena non disponibile per l\'anteprima.</p>'; return; }
     if (!contenitore.querySelector('canvas')) contenitore.innerHTML = '<p class="attesa">Preparazione dell\'anteprima…</p>';
     try {

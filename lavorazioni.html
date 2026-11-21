@@ -104,11 +104,19 @@
   let scene = [];
   let modelloDelProdotto = new Map();   // prodotti.id -> modello configurabile
 
+  // Righe degli ordini in corso. I prodotti di servizio (es. Spedizione) non si
+  // cuciono: niente scheda. Finché la colonna `servizio` non esiste nel
+  // database (migrazione consegna dell'e-commerce), si leggono tutte le righe.
+  const COLONNE_RIGHE = 'id, prodotto_id, quantita, configurazione, versione_scena, note_lavorazione, stato_lavorazione, prodotti(nome), ordini!inner(id, data, canale, stato, note, clienti(nome_cognome, telefono))';
+  async function leggiRighe() {
+    const leggi = colonne => sb.from('righe_ordine').select(colonne).eq('ordini.stato', 'in_corso');
+    const r = await leggi(COLONNE_RIGHE.replace('prodotti(nome)', 'prodotti(nome, servizio)'));
+    return r.error ? leggi(COLONNE_RIGHE) : r;
+  }
+
   async function carica() {
     const [r, materiali, modelli, opzioni, campi, compat, sc] = await Promise.all([
-      sb.from('righe_ordine')
-        .select('id, prodotto_id, quantita, configurazione, versione_scena, note_lavorazione, stato_lavorazione, prodotti(nome), ordini!inner(id, data, canale, stato, note, clienti(nome_cognome, telefono))')
-        .eq('ordini.stato', 'in_corso'),
+      leggiRighe(),
       sb.from('materiali').select('*'),
       sb.from('modelli').select('*'),
       sb.from('modello_opzioni').select('*'),
@@ -127,7 +135,7 @@
     });
     scene = sc.data;
     modelloDelProdotto = new Map(modelli.data.filter(m => m.prodotto_id).map(m => [m.prodotto_id, catalogo.modelli[m.codice]]));
-    righe = r.data.sort((a, b) => a.ordini.data.localeCompare(b.ordini.data) || a.ordini.id - b.ordini.id || a.id - b.id);
+    righe = r.data.filter(x => !(x.prodotti && x.prodotti.servizio)).sort((a, b) => a.ordini.data.localeCompare(b.ordini.data) || a.ordini.id - b.ordini.id || a.id - b.id);
     mostra();
   }
 

@@ -4,4 +4,4 @@ File generati dal progetto ecommerce con `npm run kit:gestionale`: non
 modificarli qui. Contengono le regole del catalogo e il renderer
 dell'anteprima (in un Web Worker), usati dalla pagina Lavorazioni.
 
-Generati il 2026-11-10.
+Generati il 2026-11-21.

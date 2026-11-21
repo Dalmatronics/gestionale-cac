@@ -123,6 +123,22 @@
   .btn-nuovo-ordine svg { width: 18px; height: 18px; }
 
   #lista-empty { color: var(--text-muted); font-size: 14px; padding: 8px 4px; }
+
+  /* clienti con account dello shop (e-commerce) */
+  .filtri-clienti { display: flex; gap: 10px; }
+  .filtri-clienti input { flex: 1; min-width: 0; }
+  .filtri-clienti select {
+    flex: none; padding: 11px 10px; margin-bottom: 14px; border: 1px solid var(--border);
+    border-radius: 8px; font-size: 14px; font-family: inherit; background: white; color: var(--text);
+  }
+  .cliente-row.con-account { border-left: 4px solid var(--accent); padding-left: 10px; }
+  .badge-shop {
+    display: inline-flex; align-items: center; gap: 4px; margin-left: 8px; padding: 2px 8px;
+    border-radius: 999px; font-size: 11px; font-weight: 700; vertical-align: 2px;
+    background: color-mix(in srgb, var(--accent) 18%, white 82%); color: var(--accent-dark);
+  }
+  .badge-shop svg { width: 12px; height: 12px; }
+  .info-account { margin: -6px 0 14px; font-size: 13px; color: var(--accent-dark); }
 </style>
 </head>
 <body style="visibility:hidden;">
@@ -148,6 +164,8 @@
       <label for="indirizzo">Indirizzo</label>
       <input type="text" id="indirizzo">
 
+      <p class="info-account" id="info-account" hidden></p>
+
       <label for="note">Note</label>
       <textarea id="note" rows="2"></textarea>
 
@@ -161,7 +179,14 @@
 
   <div class="card">
     <h2>Clienti esistenti</h2>
-    <input type="text" id="filtro-clienti" placeholder="Cerca per nome…" aria-label="Cerca cliente">
+    <div class="filtri-clienti">
+      <input type="text" id="filtro-clienti" placeholder="Cerca per nome…" aria-label="Cerca cliente">
+      <select id="filtro-account" aria-label="Filtra per account dello shop" hidden>
+        <option value="">Tutti</option>
+        <option value="si">Con account shop</option>
+        <option value="no">Senza account shop</option>
+      </select>
+    </div>
     <div id="lista-clienti"></div>
     <div id="lista-empty" style="display:none;">Nessun cliente ancora inserito.</div>
   </div>
@@ -219,13 +244,24 @@
 
   btnAnnulla.addEventListener('click', uscidaModifica);
 
-  document.getElementById('filtro-clienti').addEventListener('input', (e) => {
-    const testo = e.target.value.trim().toLowerCase();
-    const filtrati = testo
-      ? clientiCache.filter(c => (c.nome_cognome || '').toLowerCase().includes(testo))
-      : clientiCache;
-    renderListaClienti(filtrati, testo);
-  });
+  // ricerca per nome e filtro sugli account dello shop, insieme
+  function applicaFiltri() {
+    const testo = document.getElementById('filtro-clienti').value.trim().toLowerCase();
+    const account = document.getElementById('filtro-account').value;
+    const filtrati = clientiCache.filter(c =>
+      (!testo || (c.nome_cognome || '').toLowerCase().includes(testo)) &&
+      (!account || (account === 'si') === Boolean(accountDi(c))));
+    renderListaClienti(filtrati, testo || account);
+  }
+  document.getElementById('filtro-clienti').addEventListener('input', applicaFiltri);
+  document.getElementById('filtro-account').addEventListener('change', applicaFiltri);
+
+  // account dello shop collegato alla riga (null se non c'è)
+  function accountDi(c) {
+    const a = c.account;
+    return Array.isArray(a) ? (a[0] || null) : (a || null);
+  }
+  const dataBreve = new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'short', year: 'numeric' });
 
   function uscidaModifica() {
     idInModifica = null;
@@ -233,16 +269,24 @@
     document.getElementById('card-titolo').textContent = "Aggiungi cliente";
     document.getElementById('btn-salva').textContent = "Aggiungi cliente";
     btnAnnulla.style.display = "none";
+    document.getElementById('info-account').hidden = true;
   }
 
   async function caricaClienti() {
-    const { data: clienti, error } = await sb
+    // con l'account dello shop, se il database lo prevede (migrazione account_clienti);
+    // altrimenti la lista di sempre, senza filtro
+    let { data: clienti, error } = await sb
       .from('clienti')
-      .select('*')
+      .select('*, account(creato_il)')
       .order('nome_cognome', { ascending: true });
+    const conAccount = !error;
+    if (error) {
+      ({ data: clienti, error } = await sb.from('clienti').select('*').order('nome_cognome', { ascending: true }));
+    }
+    document.getElementById('filtro-account').hidden = !conAccount;
 
     clientiCache = (!error && clienti) ? clienti : [];
-    renderListaClienti(clientiCache);
+    applicaFiltri();
   }
 
   function renderListaClienti(clienti, filtroAttivo) {
@@ -261,10 +305,15 @@
 
     clienti.forEach(c => {
       const div = document.createElement('div');
-      div.className = "cliente-row";
+      const account = accountDi(c);
+      div.className = account ? "cliente-row con-account" : "cliente-row";
+      const badge = account
+        ? `<span class="badge-shop" title="Account dello shop dal ${esc(dataBreve.format(new Date(account.creato_il)))}">
+             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21 C4 16 8 14 12 14 C16 14 20 16 20 21"/></svg>Account shop</span>`
+        : '';
       div.innerHTML = `
         <div>
-          <div class="cliente-nome">${esc(c.nome_cognome)}</div>
+          <div class="cliente-nome">${esc(c.nome_cognome)}${badge}</div>
           <div class="cliente-contatto">${esc(c.telefono)} ${c.email ? '· ' + esc(c.email) : ''}</div>
         </div>
         <div class="cliente-azioni">
@@ -287,6 +336,12 @@
     document.getElementById('email').value = c.email || '';
     document.getElementById('indirizzo').value = c.indirizzo || '';
     document.getElementById('note').value = c.note || '';
+    const account = accountDi(c);
+    const info = document.getElementById('info-account');
+    info.hidden = !account;
+    info.textContent = account
+      ? `Cliente con account dello shop dal ${dataBreve.format(new Date(account.creato_il))}: i suoi ordini online li vede anche nel suo account.`
+      : '';
 
     document.getElementById('card-titolo').textContent = "Modifica cliente";
     document.getElementById('btn-salva').textContent = "Salva modifiche";
